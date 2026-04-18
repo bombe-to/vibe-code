@@ -4,14 +4,14 @@
 # Installation: install.sh adds the bin/ directory to PATH.
 #
 # Usage:
-#   code claude                   Start a new Claude session in the current directory
-#   code claude <name|id>         Resume a saved session by name or ID
+#   code claude [--useApi|--useAbo] [name|id]
 #   code codex                    Start a new Codex session
 #   code codex <name|id>          Resume a saved Codex session
 #   code ls                       List all saved sessions (both tools)
 #   code ls claude                List only Claude sessions
 #   code ls codex                 List only Codex sessions
 #   code rm <name|id>             Delete a session from the index
+#   code [subcommand] --config <path>
 #   code help                     Show this help text
 #
 # The container must be running (docker-compose up -d).  If it's not, this
@@ -42,6 +42,8 @@ if [[ ! -f "$REPO_DIR/.env" ]]; then
   exit 1
 fi
 
+CONFIG_PATH="$REPO_DIR/config/settings.yml"
+
 if docker compose version >/dev/null 2>&1; then
   COMPOSE_CMD=(docker compose)
 elif command -v docker-compose >/dev/null 2>&1; then
@@ -58,27 +60,67 @@ else
   CMD="$1"
 fi
 
-SESSION_REF="${2:-}"
+shift || true
+
+CLAUDE_AUTH_OVERRIDE=""
+POSITIONAL_ARGS=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --config)
+      if [[ $# -lt 2 ]]; then
+        echo "Missing value for --config" >&2
+        exit 1
+      fi
+      CONFIG_PATH="$2"
+      shift 2
+      ;;
+    --useApi|--use-api)
+      CLAUDE_AUTH_OVERRIDE="api"
+      shift
+      ;;
+    --useAbo|--use-abo|--useSubscription|--use-subscription)
+      CLAUDE_AUTH_OVERRIDE="abo"
+      shift
+      ;;
+    *)
+      POSITIONAL_ARGS+=("$1")
+      shift
+      ;;
+  esac
+done
+
+SESSION_REF="${POSITIONAL_ARGS[0]:-}"
+
+if [[ ! -f "$CONFIG_PATH" ]]; then
+  echo "Config file not found: $CONFIG_PATH" >&2
+  echo "Run this first: bash $REPO_DIR/install.sh" >&2
+  exit 1
+fi
 
 # ── Subcommand: help ──────────────────────────────────────────────────────────
 _usage() {
   cat <<EOF
 Usage:
-  code claude                   Start a new Claude session in the current directory
-  code claude <name|id>         Resume a saved Claude session by name or ID
+  code claude [--useApi|--useAbo] [name|id]
   code codex                    Start a new Codex session in the current directory
   code codex <name|id>          Resume a saved Codex session by name or ID
   code ls [claude|codex]        List saved sessions
   code rm <name|id>             Delete a saved session
+  code [subcommand] --config <path>
   code help                     Show this help text
 
 Examples:
   code claude
+  code claude --useApi
+  code claude --useAbo my-feature
   code claude my-feature
   code codex
   code codex 019d9c59
   code ls claude
   code rm my-feature
+
+Default config:
+  $REPO_DIR/config/settings.yml
 EOF
 }
 
@@ -109,6 +151,11 @@ _cmd_run_tool() {
   local tool="$1"          # 'claude' or 'codex'
   local session_ref="$2"   # name/id or empty for new session
 
+  if [[ "$tool" != "claude" && -n "$CLAUDE_AUTH_OVERRIDE" ]]; then
+    echo "--useApi/--useAbo only works with 'code claude'" >&2
+    exit 1
+  fi
+
   _ensure_running
 
   # Attach to the container interactively and run the tool.
@@ -118,6 +165,8 @@ _cmd_run_tool() {
   "${COMPOSE_CMD[@]}" -f "$REPO_DIR/docker-compose.yml" --env-file "$REPO_DIR/.env" exec \
     -it \
     -e HOST_CWD="$PWD" \
+    -e CODE_WRAPPER_CONFIG_PATH="$CONFIG_PATH" \
+    -e CLAUDE_AUTH_MODE_OVERRIDE="$CLAUDE_AUTH_OVERRIDE" \
     dev \
     /scripts/run-tool.sh "$tool" "$session_ref"
 }

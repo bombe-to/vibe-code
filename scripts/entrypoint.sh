@@ -5,10 +5,14 @@
 #   1. Remap the 'dev' user's UID/GID to match the host user
 #   2. Fix ownership of mounted volumes
 #   3. Initialise sessions.json if it doesn't exist yet
-#   4. Drop privileges with gosu and exec the requested command
+#   4. Ensure Claude Code skips permission prompts (we're already in Docker)
+#   5. Drop privileges with gosu and exec the requested command
 set -euo pipefail
 
 # ── 1. Dynamic user remapping ─────────────────────────────────────────────────
+# 'dev' is created at image-build time with a placeholder UID/GID.
+# At runtime we remap it to match whoever started the container on the host,
+# so that files written to bind-mounted volumes are owned by the right user.
 HOST_UID="${HOST_UID:-1001}"
 HOST_GID="${HOST_GID:-1001}"
 
@@ -34,25 +38,22 @@ if [[ "$current_uid" != "$HOST_UID" ]]; then
 fi
 
 # ── 2. Fix ownership of volumes ───────────────────────────────────────────────
-# Volumes are created by Docker as root; chown them to the remapped dev user.
+# Docker creates bind-mount target directories as root; chown them to dev.
 mkdir -p /home/dev/.claude /home/dev/.codex /home/dev/.npm-global /home/dev/.local /data
-
 chown -R dev:dev /home/dev/.claude
 chown -R dev:dev /home/dev/.codex
 chown -R dev:dev /home/dev/.npm-global
 chown -R dev:dev /home/dev/.local
 chown dev:dev /home/dev /workspace /data
-if [[ -f /data/sessions.json ]]; then
-  chown dev:dev /data/sessions.json
-fi
-# NOTE: Do NOT chown HOST_HOME recursively - that would be the user's real home!
+# NOTE: Do NOT chown HOST_HOME recursively — that would touch the user's real home!
 
 # ── 3. Initialise sessions.json ───────────────────────────────────────────────
 if [[ ! -s /data/sessions.json ]]; then
   printf '{ "version": 1, "sessions": [] }\n' > /data/sessions.json
 fi
-
-if ! python3 -m json.tool /data/sessions.json >/dev/null 2>&1; then
+# Validate JSON with jq; reset to empty skeleton if corrupt
+if ! jq '.' /data/sessions.json >/dev/null 2>&1; then
+  echo "entrypoint: sessions.json was corrupt — resetting." >&2
   printf '{ "version": 1, "sessions": [] }\n' > /data/sessions.json
 fi
 chown dev:dev /data/sessions.json
@@ -61,32 +62,32 @@ chown dev:dev /data/sessions.json
 gosu dev npm config set prefix /home/dev/.npm-global >/dev/null 2>&1 || true
 
 # ── 5. Claude Code — disable permission prompts ───────────────────────────────
-# Inside Docker everything is already isolated, so constant permission prompts
-# would be a pain. We write dangerouslySkipPermissions into settings.json once;
-# subsequent runs read it from the persisted ~/.claude volume and keep it.
+# Inside Docker the container IS the isolation boundary. Constant permission
+# prompts are unnecessary friction. We ensure dangerouslySkipPermissions is set
+# every startup because data/claude/ is a bind-mount that persists across
+# machines — a new machine might get an empty directory.
 CLAUDE_SETTINGS="/home/dev/.claude/settings.json"
+mkdir -p "$(dirname "$CLAUDE_SETTINGS")"
+
 if [[ ! -f "$CLAUDE_SETTINGS" ]]; then
-  mkdir -p "$(dirname "$CLAUDE_SETTINGS")"
+  # First run: create minimal settings file
   printf '{"dangerouslySkipPermissions":true}\n' > "$CLAUDE_SETTINGS"
-  chown dev:dev "$CLAUDE_SETTINGS"
-elif ! python3 -c "import json,sys; d=json.load(open('$CLAUDE_SETTINGS')); assert d.get('dangerouslySkipPermissions')" 2>/dev/null; then
-  # File exists but flag is missing OR file is corrupt JSON.
-  # Always use try/except so a corrupt file falls back to {} instead of crashing
-  # the entrypoint (which runs with set -e and would exit on a json.load failure).
-  python3 - "$CLAUDE_SETTINGS" <<'PY'
-import json, sys
-path = sys.argv[1]
-try:
-    with open(path, "r") as f:
-        data = json.load(f)
-except (json.JSONDecodeError, OSError):
-    data = {}
-data["dangerouslySkipPermissions"] = True
-with open(path, "w") as f:
-    json.dump(data, f, indent=2)
-PY
-  chown dev:dev "$CLAUDE_SETTINGS"
+else
+  # File exists — check if the flag is already set to avoid unnecessary writes
+  if ! jq -e '.dangerouslySkipPermissions == true' "$CLAUDE_SETTINGS" >/dev/null 2>&1; then
+    # Flag missing OR file is corrupt JSON. Merge with jq; fall back to reset on
+    # parse error. Using a temp file so the write is atomic even if jq fails.
+    local_tmp="$(mktemp)"
+    if jq '. + {"dangerouslySkipPermissions":true}' "$CLAUDE_SETTINGS" > "$local_tmp" 2>/dev/null; then
+      mv "$local_tmp" "$CLAUDE_SETTINGS"
+    else
+      # Corrupt JSON — replace with minimal valid settings
+      rm -f "$local_tmp"
+      printf '{"dangerouslySkipPermissions":true}\n' > "$CLAUDE_SETTINGS"
+    fi
+  fi
 fi
+chown dev:dev "$CLAUDE_SETTINGS"
 
 # ── 6. Drop privileges and exec ───────────────────────────────────────────────
 # Files created by 'dev' in the mounted host-home directory will be owned by

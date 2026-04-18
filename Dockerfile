@@ -8,6 +8,9 @@ RUN apt-get update \
         curl \
         wget \
         jq \
+        yq \
+        sqlite3 \
+        uuid-runtime \
         python3 \
         python3-pip \
         sudo \

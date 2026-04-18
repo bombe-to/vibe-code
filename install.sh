@@ -13,6 +13,8 @@ set -euo pipefail
 REPO_DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 ENV_FILE="$REPO_DIR/.env"
 DATA_DIR="$REPO_DIR/data"
+CONFIG_DIR="$REPO_DIR/config"
+CONFIG_FILE="$CONFIG_DIR/settings.yml"
 
 replace_env_value() {
   local key="$1"
@@ -48,7 +50,29 @@ if [[ ! -f "$ENV_FILE" ]]; then
   cp "$REPO_DIR/.env.example" "$ENV_FILE"
   echo "Created $ENV_FILE from .env.example"
 fi
-echo "You can add ANTHROPIC_API_KEY and OPENAI_API_KEY to $ENV_FILE later."
+mkdir -p "$CONFIG_DIR"
+if [[ ! -f "$CONFIG_FILE" ]]; then
+  cat > "$CONFIG_FILE" <<'EOF'
+version: 1
+
+defaults:
+  claude:
+    auth_mode: abo
+    disable_permissions: true
+    common_args: []
+    abo_args: []
+    api_args: []
+
+  codex:
+    disable_sandbox: true
+    sandbox_mode: workspace-write
+    approval_policy: on-request
+    common_args: []
+EOF
+  echo "Created $CONFIG_FILE"
+fi
+echo "You can add API keys and API endpoints to $ENV_FILE later."
+echo "You can change wrapper settings like sandbox and Claude auth mode in $CONFIG_FILE later."
 
 # ── 2. Write machine-specific values into .env ────────────────────────────────
 HOST_UID="$(id -u)"

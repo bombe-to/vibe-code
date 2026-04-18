@@ -18,14 +18,16 @@ When the user exits you, they are asked to name the session. Next time, they can
 
 ## Key paths inside this container
 
-| Path | Purpose |
-|---|---|
-| `/home/dev/.claude/` | Claude Code config, auth token, session history |
-| `/home/dev/.config/openai/` | Codex CLI config and auth |
-| `/home/dev/.npm-global/` | npm global packages (persisted via volume) |
-| `/home/dev/.local/` | pip user packages (persisted via volume) |
-| `/data/sessions.json` | Session index (shared with host) |
-| `/scripts/` | Container management scripts |
+| Path                       | Purpose |
+|----------------------------|---|
+| `/home/dev/.claude/`       | Claude Code config, auth token, session history |
+| `/home/dev/.codex/`        | Codex CLI config and auth |
+| `/home/dev/.npm-global/`   | npm global packages (persisted via volume) |
+| `/home/dev/.local/`        | pip user packages (persisted via volume) |
+| `/data/sessions.json`      | Session index (shared with host) |
+| `/scripts/`                | Container management scripts |
+| `/config/settings.yml`     | Wrapper settings: Claude auth mode, Codex sandbox behavior, default args |
+| `/repo/.env`               | API keys, API endpoints, and host-specific values |
 | `/workspace/` or host path | Current project (host directory mounted at same path) |
 
 ## The user's working directory
@@ -53,6 +55,7 @@ The host's current directory is mounted at the same absolute path inside the con
 # On any machine, from any project directory:
 code ls                    # see all sessions
 code claude                # start a new session here
+code claude --useApi       # start Claude with API auth from config/settings.yml
 code claude my-feature     # resume by name
 code codex my-feature      # resume codex session by name
 ```

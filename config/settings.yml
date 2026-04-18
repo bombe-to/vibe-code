@@ -1,0 +1,15 @@
+version: 1
+
+defaults:
+  claude:
+    auth_mode: abo
+    disable_permissions: true
+    common_args: []
+    abo_args: []
+    api_args: []
+
+  codex:
+    disable_sandbox: true
+    sandbox_mode: workspace-write
+    approval_policy: on-request
+    common_args: []

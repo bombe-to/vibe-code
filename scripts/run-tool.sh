@@ -13,17 +13,26 @@
 #   6. On exit: call session_prompt_name, then session_save
 set -euo pipefail
 
+# shellcheck source=lib.sh
+source /scripts/lib.sh
 # shellcheck source=session-manager.sh
 source /scripts/session-manager.sh
 
 TOOL="${1:-}"
 SESSION_REF="${2:-}"   # name or ID, empty = new session
 HOST_CWD="${HOST_CWD:-$PWD}"
+CONFIG_PATH="${CODE_WRAPPER_CONFIG_PATH:-}"
+CLAUDE_AUTH_MODE_OVERRIDE="${CLAUDE_AUTH_MODE_OVERRIDE:-}"
 EXIT_CODE=0
 
 # ── 1. Validate tool argument ─────────────────────────────────────────────────
 if [[ "$TOOL" != "claude" && "$TOOL" != "codex" ]]; then
   echo "Usage: $0 <claude|codex> [session_name_or_id]" >&2
+  exit 1
+fi
+
+if [[ -z "$CONFIG_PATH" || ! -f "$CONFIG_PATH" ]]; then
+  echo "Missing wrapper config. Start this via the host-side 'code' wrapper." >&2
   exit 1
 fi
 
@@ -46,9 +55,9 @@ if [[ -n "$SESSION_REF" ]]; then
     exit 1
   fi
 
-  INTERNAL_ID="$(python3 -c 'import json,sys; print(json.loads(sys.stdin.read()).get("internal_id",""))' <<< "$SESSION_JSON")"
-  WORKDIR="$(python3 -c 'import json,sys; print(json.loads(sys.stdin.read()).get("workdir",""))' <<< "$SESSION_JSON")"
-  SESSION_ID="$(python3 -c 'import json,sys; print(json.loads(sys.stdin.read()).get("id",""))' <<< "$SESSION_JSON")"
+  INTERNAL_ID="$(jq -r '.internal_id // ""' <<< "$SESSION_JSON")"
+  WORKDIR="$(jq -r '.workdir // ""' <<< "$SESSION_JSON")"
+  SESSION_ID="$(jq -r '.id // ""' <<< "$SESSION_JSON")"
 fi
 
 # ── 3. Change to working directory ───────────────────────────────────────────
@@ -64,72 +73,103 @@ fi
 # The tool is launched in a subshell so we can capture its exit code cleanly.
 
 _discover_claude_internal_id() {
-  python3 - "$WORKDIR" <<'PY'
-import os, sys
-
-root = os.path.expanduser("~/.claude/projects")
-latest = ("", -1.0)
-if os.path.isdir(root):
-    for dirpath, _, filenames in os.walk(root):
-        for filename in filenames:
-            if not filename.endswith(".jsonl"):
-                continue
-            path = os.path.join(dirpath, filename)
-            try:
-                mtime = os.path.getmtime(path)
-            except OSError:
-                continue
-            if mtime > latest[1]:
-                latest = (os.path.splitext(filename)[0], mtime)
-
-print(latest[0])
-PY
+  local root="${HOME}/.claude/projects"
+  [[ -d "$root" ]] || { echo ""; return 0; }
+  # Find the most recently modified .jsonl file; its basename (without extension)
+  # is the Claude session ID used by --resume.
+  find "$root" -name "*.jsonl" -exec stat -c "%Y %n" {} \; 2>/dev/null \
+    | sort -rn \
+    | head -1 \
+    | awk '{print $2}' \
+    | xargs -r basename \
+    | sed 's/\.jsonl$//'
 }
 
 _discover_codex_internal_id() {
-  python3 - "$WORKDIR" <<'PY'
-import os, sqlite3, sys
-
-workdir = sys.argv[1]
-db_path = os.path.expanduser("~/.codex/state_5.sqlite")
-if not os.path.exists(db_path):
-    print("")
-    raise SystemExit(0)
-
-conn = sqlite3.connect(db_path)
-cur = conn.cursor()
-rows = cur.execute(
-    """
-    SELECT id
-    FROM threads
-    WHERE cwd = ?
-    ORDER BY COALESCE(updated_at_ms, updated_at * 1000) DESC
-    LIMIT 1
-    """,
-    (workdir,),
-).fetchall()
-print(rows[0][0] if rows else "")
-PY
+  local db_path="${HOME}/.codex/state_5.sqlite"
+  [[ -f "$db_path" ]] || { echo ""; return 0; }
+  # Escape single quotes in WORKDIR to prevent SQL injection
+  local safe_wd="${WORKDIR/\'/\'\'}"
+  sqlite3 "$db_path" \
+    "SELECT id FROM threads WHERE cwd = '${safe_wd}'
+     ORDER BY COALESCE(updated_at_ms, updated_at * 1000) DESC LIMIT 1" \
+    2>/dev/null || echo ""
 }
 
 _launch_claude() {
-  # dangerouslySkipPermissions is already set via settings.json in entrypoint.sh,
-  # but we also pass the flag so ad-hoc 'claude' calls outside this wrapper work.
-  if [[ -n "$INTERNAL_ID" ]]; then
-    claude --dangerously-skip-permissions --resume "$INTERNAL_ID"
-  else
-    claude --dangerously-skip-permissions
+  local auth_mode="$CLAUDE_AUTH_MODE_OVERRIDE"
+  local disable_permissions
+  local cmd=(claude)
+  local common_args=()
+  local mode_args=()
+
+  if [[ -z "$auth_mode" ]]; then
+    auth_mode="$(config_string "$CONFIG_PATH" '.defaults.claude.auth_mode' 'abo')"
   fi
+
+  mapfile -t common_args < <(config_list "$CONFIG_PATH" '.defaults.claude.common_args')
+  cmd+=("${common_args[@]}")
+
+  disable_permissions="$(config_bool "$CONFIG_PATH" '.defaults.claude.disable_permissions' 'true')"
+  if [[ "$disable_permissions" == "true" ]]; then
+    cmd+=(--dangerously-skip-permissions)
+  fi
+
+  case "$auth_mode" in
+    api)
+      mapfile -t mode_args < <(config_list "$CONFIG_PATH" '.defaults.claude.api_args')
+      if [[ -z "${ANTHROPIC_API_KEY:-}" ]]; then
+        echo "Claude API mode selected but ANTHROPIC_API_KEY is empty in .env" >&2
+        return 1
+      fi
+      ;;
+    abo)
+      unset ANTHROPIC_API_KEY ANTHROPIC_BASE_URL
+      mapfile -t mode_args < <(config_list "$CONFIG_PATH" '.defaults.claude.abo_args')
+      ;;
+    *)
+      echo "Unsupported Claude auth_mode in $CONFIG_PATH: $auth_mode" >&2
+      return 1
+      ;;
+  esac
+
+  cmd+=("${mode_args[@]}")
+
+  if [[ -n "$INTERNAL_ID" ]]; then
+    cmd+=(--resume "$INTERNAL_ID")
+  fi
+
+  "${cmd[@]}"
 }
 
 _launch_codex() {
-  # Use Codex's documented full-access flag because this container is already
-  # the outer isolation boundary.
+  local disable_sandbox
+  local sandbox_mode
+  local approval_policy
+  local cmd=(codex)
+  local common_args=()
+
   if [[ -n "$INTERNAL_ID" ]]; then
-    codex resume --dangerously-bypass-approvals-and-sandbox "$INTERNAL_ID"
-  else
-    codex --dangerously-bypass-approvals-and-sandbox
+    cmd+=(resume)
   fi
+
+  disable_sandbox="$(config_bool "$CONFIG_PATH" '.defaults.codex.disable_sandbox' 'true')"
+  if [[ "$disable_sandbox" == "true" ]]; then
+    cmd+=(--dangerously-bypass-approvals-and-sandbox)
+  else
+    sandbox_mode="$(config_string "$CONFIG_PATH" '.defaults.codex.sandbox_mode' 'workspace-write')"
+    approval_policy="$(config_string "$CONFIG_PATH" '.defaults.codex.approval_policy' 'on-request')"
+    cmd+=(--sandbox "$sandbox_mode" --ask-for-approval "$approval_policy")
+  fi
+
+  mapfile -t common_args < <(config_list "$CONFIG_PATH" '.defaults.codex.common_args')
+  cmd+=("${common_args[@]}")
+
+  if [[ -n "$INTERNAL_ID" ]]; then
+    cmd+=("$INTERNAL_ID")
+  fi
+
+  "${cmd[@]}"
 }
 
 # ── 4. Run the tool ───────────────────────────────────────────────────────────
@@ -155,7 +195,7 @@ _capture_session_id() {
     if [[ -n "$INTERNAL_ID" ]]; then
       SESSION_ID="$INTERNAL_ID"
     else
-      SESSION_ID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+      SESSION_ID="$(gen_uuid)"
     fi
   fi
 }
