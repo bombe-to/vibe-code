@@ -38,7 +38,8 @@ config_list() {
   local file="$1"
   local query="$2"
   require_command yq || return 1
-  yq -r "$query[]?" "$file"
+  # shellcheck disable=SC1087
+  yq -r "{$query[]}?" "$file"
 }
 
 # ── JSON field extraction (require jq) ───────────────────────────────────────
