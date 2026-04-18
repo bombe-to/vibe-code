@@ -1,0 +1,13 @@
+# Sensitive data - never commit!
+.env
+data/claude/
+data/codex/
+data/home/
+data/sessions.json
+
+# Keep the data directory structure
+!data/.gitkeep
+
+# OS
+.DS_Store
+*.swp

@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# code – Host-side CLI wrapper for the claud-dev container.
+#
+# Installation: install.sh adds the bin/ directory to PATH.
+#
+# Usage:
+#   code claude                   Start a new Claude session in the current directory
+#   code claude <name|id>         Resume a saved session by name or ID
+#   code codex                    Start a new Codex session
+#   code codex <name|id>          Resume a saved Codex session
+#   code ls                       List all saved sessions (both tools)
+#   code ls claude                List only Claude sessions
+#   code ls codex                 List only Codex sessions
+#   code rm <name|id>             Delete a session from the index
+#   code help                     Show this help text
+#
+# The container must be running (docker-compose up -d).  If it's not, this
+# script starts it automatically before connecting.
+set -euo pipefail
+
+# ── Resolve repo root ─────────────────────────────────────────────────────────
+# The 'code' binary lives in <repo>/bin/code. We need the repo root to find
+# docker-compose.yml and .env.
+SOURCE="${BASH_SOURCE[0]}"
+while [[ -L "$SOURCE" ]]; do
+  SCRIPT_DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+  SOURCE="$(readlink "$SOURCE")"
+  [[ "$SOURCE" != /* ]] && SOURCE="$SCRIPT_DIR/$SOURCE"
+done
+SCRIPT_DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+REPO_DIR="$(dirname "$SCRIPT_DIR")"
+
+if [[ ! -f "$REPO_DIR/docker-compose.yml" ]]; then
+  echo "docker-compose.yml not found at $REPO_DIR/docker-compose.yml" >&2
+  exit 1
+fi
+
+# Explicit check so the error is "run install.sh" rather than a cryptic
+# docker-compose message about a missing --env-file argument.
+if [[ ! -f "$REPO_DIR/.env" ]]; then
+  echo "No .env file found. Run this first: bash $REPO_DIR/install.sh" >&2
+  exit 1
+fi
+
+if docker compose version >/dev/null 2>&1; then
+  COMPOSE_CMD=(docker compose)
+elif command -v docker-compose >/dev/null 2>&1; then
+  COMPOSE_CMD=(docker-compose)
+else
+  echo "Neither 'docker compose' nor 'docker-compose' is available." >&2
+  exit 1
+fi
+
+# ── Parse arguments ───────────────────────────────────────────────────────────
+if [[ $# -eq 0 ]]; then
+  CMD="help"
+else
+  CMD="$1"
+fi
+
+SESSION_REF="${2:-}"
+
+# ── Subcommand: help ──────────────────────────────────────────────────────────
+_usage() {
+  cat <<EOF
+Usage:
+  code claude                   Start a new Claude session in the current directory
+  code claude <name|id>         Resume a saved Claude session by name or ID
+  code codex                    Start a new Codex session in the current directory
+  code codex <name|id>          Resume a saved Codex session by name or ID
+  code ls [claude|codex]        List saved sessions
+  code rm <name|id>             Delete a saved session
+  code help                     Show this help text
+
+Examples:
+  code claude
+  code claude my-feature
+  code codex
+  code codex 019d9c59
+  code ls claude
+  code rm my-feature
+EOF
+}
+
+# ── Subcommand: ls ────────────────────────────────────────────────────────────
+_cmd_ls() {
+  local filter="${1:-}"   # optional: 'claude' or 'codex'
+  if [[ -n "$filter" && "$filter" != "claude" && "$filter" != "codex" ]]; then
+    echo "Invalid filter '$filter'. Use 'claude' or 'codex'." >&2
+    exit 1
+  fi
+  _ensure_running
+  "${COMPOSE_CMD[@]}" -f "$REPO_DIR/docker-compose.yml" --env-file "$REPO_DIR/.env" exec -T dev /scripts/session-manager.sh list "$filter"
+}
+
+# ── Subcommand: rm ────────────────────────────────────────────────────────────
+_cmd_rm() {
+  local ref="$1"
+  if [[ -z "$ref" ]]; then
+    echo "Usage: code rm <name|id>" >&2
+    exit 1
+  fi
+  _ensure_running
+  "${COMPOSE_CMD[@]}" -f "$REPO_DIR/docker-compose.yml" --env-file "$REPO_DIR/.env" exec -T dev /scripts/session-manager.sh delete "$ref"
+}
+
+# ── Subcommand: claude / codex ────────────────────────────────────────────────
+_cmd_run_tool() {
+  local tool="$1"          # 'claude' or 'codex'
+  local session_ref="$2"   # name/id or empty for new session
+
+  _ensure_running
+
+  # Attach to the container interactively and run the tool.
+  # -it is required for interactive terminal tools.
+  # We pass the current host working directory as an env var so run-tool.sh
+  # can cd to the right place inside the container.
+  "${COMPOSE_CMD[@]}" -f "$REPO_DIR/docker-compose.yml" --env-file "$REPO_DIR/.env" exec \
+    -it \
+    -e HOST_CWD="$PWD" \
+    dev \
+    /scripts/run-tool.sh "$tool" "$session_ref"
+}
+
+# ── Helper: ensure container is running ──────────────────────────────────────
+_ensure_running() {
+  local running="false"
+  running="$(docker inspect -f '{{.State.Running}}' claud-dev 2>/dev/null || true)"
+  if [[ "$running" != "true" ]]; then
+    echo "Starting claud-dev container..." >&2
+    "${COMPOSE_CMD[@]}" -f "$REPO_DIR/docker-compose.yml" --env-file "$REPO_DIR/.env" up -d
+  fi
+
+  for _ in 1 2 3 4 5; do
+    running="$(docker inspect -f '{{.State.Running}}' claud-dev 2>/dev/null || true)"
+    [[ "$running" == "true" ]] && return 0
+    sleep 1
+  done
+
+  echo "claud-dev container did not become ready." >&2
+  exit 1
+}
+
+# File ownership: files created inside the container in the mounted host-home
+# directory are owned by HOST_UID:HOST_GID on the host. install.sh writes the
+# current user's UID/GID into .env, so the owner is always whoever ran install.sh
+# — which is the user who uses this 'code' command on this machine. No extra
+# handling needed here; Docker's bind-mount + UID-remapping in entrypoint.sh
+# takes care of it transparently.
+
+# ── Dispatch ──────────────────────────────────────────────────────────────────
+case "$CMD" in
+  claude)
+    _cmd_run_tool "claude" "$SESSION_REF"
+    ;;
+  codex)
+    _cmd_run_tool "codex" "$SESSION_REF"
+    ;;
+  ls)
+    _cmd_ls "$SESSION_REF"
+    ;;
+  rm)
+    _cmd_rm "$SESSION_REF"
+    ;;
+  help|--help|-h)
+    _usage
+    ;;
+  *)
+    echo "Unknown command: $CMD" >&2
+    _usage
+    exit 1
+    ;;
+esac

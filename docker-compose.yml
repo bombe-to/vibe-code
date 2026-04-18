@@ -1,0 +1,52 @@
+services:
+  dev:
+    build: .
+    image: claud-dev:latest
+    container_name: claud-dev
+
+    # Keep stdin open and allocate a TTY so interactive tools (claude, codex)
+    # work correctly even when the container is running in detached mode.
+    stdin_open: true
+    tty: true
+
+    # The container stays running in the background (option C for persistence).
+    # Use 'docker-compose stop' to pause, 'docker-compose down' to destroy.
+    restart: unless-stopped
+
+    environment:
+      # ── User mapping ────────────────────────────────────────────────────────
+      # Injected from .env so files created inside the container are owned by
+      # the host user, not root.
+      - HOST_UID=${HOST_UID:-1001}
+      - HOST_GID=${HOST_GID:-1001}
+      - HOST_HOME=${HOST_HOME:-/home/morphiny}
+
+      # ── API keys (optional, only needed as fallback) ─────────────────────
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+
+      - TERM=${TERM:-xterm-256color}
+      - COLORTERM=${COLORTERM:-truecolor}
+
+    volumes:
+      # ── AI tool config & session data (persists across stop/start) ─────────
+      - ./data/claude:/home/dev/.claude
+      - ./data/codex:/home/dev/.codex
+
+      # ── npm global packages installed inside the container ─────────────────
+      - ./data/npm-global:/home/dev/.npm-global
+
+      # ── pip user-space packages installed inside the container ─────────────
+      - ./data/pip-user:/home/dev/.local
+
+      # ── Session index (our JSON metadata, shared with host-side 'code' CLI) ─
+      # Mount the whole directory, NOT the file directly. Mounting a single file
+      # makes the path itself the bind-mount target, so mv/rename in atomic writes
+      # fails with "Device or resource busy". A directory mount allows mv to work.
+      - ./data:/data
+
+      # ── Host home directory (read-write so projects are accessible) ─────────
+      # Mounted at the same absolute path so 'cd /home/morphiny/project' works
+      # identically inside and outside the container.
+      # The more-specific mounts above take precedence over this for dotfiles.
+      - ${HOST_HOME:-/home/morphiny}:${HOST_HOME:-/home/morphiny}
