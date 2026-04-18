@@ -88,8 +88,9 @@ _discover_claude_internal_id() {
 _discover_codex_internal_id() {
   local db_path="${HOME}/.codex/state_5.sqlite"
   [[ -f "$db_path" ]] || { echo ""; return 0; }
-  # Escape single quotes in WORKDIR to prevent SQL injection
-  local safe_wd="${WORKDIR/\'/\'\'}"
+  # Escape every single quote in WORKDIR before interpolating into SQL.
+  local safe_wd
+  safe_wd="$(printf '%s' "$WORKDIR" | sed "s/'/''/g")"
   sqlite3 "$db_path" \
     "SELECT id FROM threads WHERE cwd = '${safe_wd}'
      ORDER BY COALESCE(updated_at_ms, updated_at * 1000) DESC LIMIT 1" \

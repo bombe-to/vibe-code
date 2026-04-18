@@ -4,6 +4,11 @@
 # Runs INSIDE the container. Sourced by run-tool.sh and called directly via
 # 'docker-compose exec dev /scripts/session-manager.sh <command>'.
 #
+# Multi-session safety: all write operations (save, rename, delete) use flock
+# on $SESSIONS_LOCK for an exclusive lock that covers the full read-modify-write
+# cycle. Read-only operations (list, find) need no lock because atomic_write_file
+# guarantees they always see a complete (old or new) version of the file.
+#
 # sessions.json schema:
 # {
 #   "version": 1,
@@ -24,33 +29,28 @@
 source /scripts/lib.sh
 
 SESSIONS_FILE="/data/sessions.json"
-SESSION_PROMPT_NAME=""   # written by session_prompt_name, read by caller
+SESSIONS_LOCK="${SESSIONS_FILE}.lock"   # flock target for write serialisation
+SESSION_PROMPT_NAME=""                  # written by session_prompt_name, read by caller
 
 # ── Internal helpers ──────────────────────────────────────────────────────────
 
 _ensure_sessions_file() {
+  # Idempotent: initialise or repair the sessions file.
+  # No locking needed here — the writes are idempotent (skeleton ← skeleton).
   mkdir -p "$(dirname "$SESSIONS_FILE")"
   if [[ ! -s "$SESSIONS_FILE" ]]; then
-    printf '{ "version": 1, "sessions": [] }\n' | _atomic_write_json
+    sessions_json_skeleton | atomic_write_file "$SESSIONS_FILE"
     return
   fi
-  # Validate JSON; reset if corrupt
-  if ! jq '.' "$SESSIONS_FILE" >/dev/null 2>&1; then
+  if ! json_file_valid "$SESSIONS_FILE"; then
     echo "sessions.json was corrupt — resetting to empty." >&2
-    printf '{ "version": 1, "sessions": [] }\n' | _atomic_write_json
+    sessions_json_skeleton | atomic_write_file "$SESSIONS_FILE"
   fi
 }
 
 _atomic_write_json() {
-  # Reads JSON from stdin, writes to a temp file, then atomically renames it.
-  # Using a temp file in the same directory guarantees mv is a rename, not a copy
-  # (same filesystem). This is safe for bind-mounted directories.
-  local tmp
-  tmp="$(mktemp "${SESSIONS_FILE}.tmp.XXXXXX")"
-  cat > "$tmp"
-  chmod 600 "$tmp"
-  chown dev:dev "$tmp" 2>/dev/null || true
-  mv "$tmp" "$SESSIONS_FILE"
+  # Thin alias so callers written before lib.sh gained atomic_write_file still work.
+  atomic_write_file "$SESSIONS_FILE"
 }
 
 # ── session_list ──────────────────────────────────────────────────────────────
@@ -97,7 +97,7 @@ session_list() {
 }
 
 # ── session_find ──────────────────────────────────────────────────────────────
-# Find a session by name (exact) or ID (prefix match).
+# Find a session by name (exact) or ID (prefix match). Read-only, no lock.
 # Prints one compact JSON object per match to stdout.
 # Exit codes: 0 = exactly one match, 1 = no match, 2 = ambiguous (multiple)
 # Usage: session_find <name_or_id> [tool]
@@ -132,53 +132,49 @@ session_find() {
 # ── session_save ──────────────────────────────────────────────────────────────
 # Add a new session or update an existing one (last_used_at, and name if given).
 # Prints the session ID to stdout.
+# The read-modify-write is wrapped in an exclusive flock so concurrent saves
+# from two terminal sessions do not overwrite each other's entry.
 # Usage: session_save <id> <tool> <internal_id> <workdir> [name]
 session_save() {
-  local id="${1:-}"
-  local tool="$2"
-  local internal_id="$3"
-  local workdir="$4"
-  local name="${5:-}"
+  local id="${1:-}" tool="$2" internal_id="$3" workdir="$4" name="${5:-}"
   _ensure_sessions_file
-
   [[ -z "$id" ]] && id="$(gen_uuid)"
-
-  local now
-  now="$(now_iso)"
-
+  local now; now="$(now_iso)"
   local exists
-  exists="$(jq -r --arg id "$id" '[.sessions[] | select(.id == $id)] | length' "$SESSIONS_FILE")"
 
-  if [[ "$exists" -gt 0 ]]; then
-    # Update existing entry; only overwrite name when a new name is provided
-    if [[ -n "$name" ]]; then
-      jq --arg id "$id" --arg tool "$tool" --arg iid "$internal_id" \
-         --arg wd "$workdir" --arg now "$now" --arg name "$name" \
-         '(.sessions[] | select(.id == $id)) |= . + {tool: $tool, internal_id: $iid, workdir: $wd, last_used_at: $now, name: $name}' \
-         "$SESSIONS_FILE" | _atomic_write_json
+  {
+    flock -x -w 10 9
+    exists="$(jq -r --arg id "$id" '[.sessions[] | select(.id == $id)] | length' "$SESSIONS_FILE")"
+    if [[ "$exists" -gt 0 ]]; then
+      if [[ -n "$name" ]]; then
+        jq --arg id "$id" --arg tool "$tool" --arg iid "$internal_id" \
+           --arg wd "$workdir" --arg now "$now" --arg name "$name" \
+           '(.sessions[] | select(.id == $id)) |= . + {tool: $tool, internal_id: $iid, workdir: $wd, last_used_at: $now, name: $name}' \
+           "$SESSIONS_FILE" | atomic_write_file "$SESSIONS_FILE"
+      else
+        jq --arg id "$id" --arg tool "$tool" --arg iid "$internal_id" \
+           --arg wd "$workdir" --arg now "$now" \
+           '(.sessions[] | select(.id == $id)) |= . + {tool: $tool, internal_id: $iid, workdir: $wd, last_used_at: $now}' \
+           "$SESSIONS_FILE" | atomic_write_file "$SESSIONS_FILE"
+      fi
     else
       jq --arg id "$id" --arg tool "$tool" --arg iid "$internal_id" \
-         --arg wd "$workdir" --arg now "$now" \
-         '(.sessions[] | select(.id == $id)) |= . + {tool: $tool, internal_id: $iid, workdir: $wd, last_used_at: $now}' \
-         "$SESSIONS_FILE" | _atomic_write_json
+         --arg wd "$workdir" --arg now "$now" --arg name "$name" \
+         '.sessions += [{id: $id, name: $name, tool: $tool, internal_id: $iid, workdir: $wd, created_at: $now, last_used_at: $now}]' \
+         "$SESSIONS_FILE" | atomic_write_file "$SESSIONS_FILE"
     fi
-  else
-    # Append new entry
-    jq --arg id "$id" --arg tool "$tool" --arg iid "$internal_id" \
-       --arg wd "$workdir" --arg now "$now" --arg name "$name" \
-       '.sessions += [{id: $id, name: $name, tool: $tool, internal_id: $iid, workdir: $wd, created_at: $now, last_used_at: $now}]' \
-       "$SESSIONS_FILE" | _atomic_write_json
-  fi
+  } 9>"$SESSIONS_LOCK"
 
   echo "$id"
 }
 
 # ── session_rename ────────────────────────────────────────────────────────────
 # Set or update the friendly name of a session by its ID.
+# The collision check and write are in one flock block to prevent TOCTOU
+# (two sessions renaming to the same name simultaneously).
 # Usage: session_rename <id> <new_name>
 session_rename() {
-  local id="$1"
-  local new_name="$2"
+  local id="$1" new_name="$2"
   _ensure_sessions_file
 
   if [[ -z "$new_name" || ! "$new_name" =~ ^[A-Za-z0-9._-]+$ ]]; then
@@ -186,28 +182,27 @@ session_rename() {
     return 1
   fi
 
-  local target_json
-  target_json="$(jq -c --arg id "$id" '.sessions[] | select(.id == $id)' "$SESSIONS_FILE" 2>/dev/null || true)"
-  if [[ -z "$target_json" ]]; then
-    echo "No session '$id'" >&2
-    return 1
-  fi
+  local target_json="" target_tool="" collision=0
 
-  local target_tool
-  target_tool="$(json_field "$target_json" '.tool')"
+  {
+    flock -x -w 10 9
+    target_json="$(jq -c --arg id "$id" '.sessions[] | select(.id == $id)' "$SESSIONS_FILE" 2>/dev/null || true)"
+    if [[ -n "$target_json" ]]; then
+      target_tool="$(json_field "$target_json" '.tool')"
+      collision="$(jq -r --arg id "$id" --arg name "$new_name" --arg tool "$target_tool" \
+        '[.sessions[] | select(.id != $id and .tool == $tool and .name == $name)] | length' \
+        "$SESSIONS_FILE")"
+      if [[ "$collision" -eq 0 ]]; then
+        jq --arg id "$id" --arg name "$new_name" \
+          '(.sessions[] | select(.id == $id)) |= . + {name: $name}' \
+          "$SESSIONS_FILE" | atomic_write_file "$SESSIONS_FILE"
+      fi
+    fi
+  } 9>"$SESSIONS_LOCK"
 
-  local collision
-  collision="$(jq -r --arg id "$id" --arg name "$new_name" --arg tool "$target_tool" \
-    '[.sessions[] | select(.id != $id and .tool == $tool and .name == $name)] | length' \
-    "$SESSIONS_FILE")"
-  if [[ "$collision" -gt 0 ]]; then
-    echo "Name '$new_name' is already used by another $target_tool session." >&2
-    return 1
-  fi
-
-  jq --arg id "$id" --arg name "$new_name" \
-    '(.sessions[] | select(.id == $id)) |= . + {name: $name}' \
-    "$SESSIONS_FILE" | _atomic_write_json
+  [[ -z "$target_json" ]]  && { echo "No session '$id'" >&2; return 1; }
+  [[ "$collision" -gt 0 ]] && { echo "Name '$new_name' is already used by another $target_tool session." >&2; return 1; }
+  return 0
 }
 
 # ── session_delete ────────────────────────────────────────────────────────────
@@ -229,7 +224,6 @@ session_delete() {
     return 1
   fi
 
-  # session_find already guarantees single result at exit 0, but guard anyway
   if [[ "$match" == *$'\n'* ]]; then
     echo "Session reference '$ref' is ambiguous:" >&2
     echo "$match" >&2
@@ -243,9 +237,12 @@ session_delete() {
 
   echo "Deleting session ${resolved_name:-$resolved_id} ($resolved_tool, $resolved_id)" >&2
 
-  jq --arg id "$resolved_id" \
-    '.sessions |= map(select(.id != $id))' \
-    "$SESSIONS_FILE" | _atomic_write_json
+  {
+    flock -x -w 10 9
+    jq --arg id "$resolved_id" \
+      '.sessions |= map(select(.id != $id))' \
+      "$SESSIONS_FILE" | atomic_write_file "$SESSIONS_FILE"
+  } 9>"$SESSIONS_LOCK"
 }
 
 # ── session_prompt_name ───────────────────────────────────────────────────────
@@ -254,8 +251,7 @@ session_delete() {
 # Reads from /dev/tty so it works even when stdin is redirected.
 # Usage: session_prompt_name <id> <tool>
 session_prompt_name() {
-  local id="$1"
-  local tool="$2"
+  local id="$1" tool="$2"
   SESSION_PROMPT_NAME=""
 
   if [[ ! -r /dev/tty ]]; then

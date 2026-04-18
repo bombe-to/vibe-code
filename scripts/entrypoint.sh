@@ -9,6 +9,9 @@
 #   5. Drop privileges with gosu and exec the requested command
 set -euo pipefail
 
+# shellcheck source=lib.sh
+source /scripts/lib.sh
+
 # ── 1. Dynamic user remapping ─────────────────────────────────────────────────
 # 'dev' is created at image-build time with a placeholder UID/GID.
 # At runtime we remap it to match whoever started the container on the host,
@@ -49,12 +52,12 @@ chown dev:dev /home/dev /workspace /data
 
 # ── 3. Initialise sessions.json ───────────────────────────────────────────────
 if [[ ! -s /data/sessions.json ]]; then
-  printf '{ "version": 1, "sessions": [] }\n' > /data/sessions.json
+  sessions_json_skeleton | atomic_write_file /data/sessions.json
 fi
 # Validate JSON with jq; reset to empty skeleton if corrupt
-if ! jq '.' /data/sessions.json >/dev/null 2>&1; then
+if ! json_file_valid /data/sessions.json; then
   echo "entrypoint: sessions.json was corrupt — resetting." >&2
-  printf '{ "version": 1, "sessions": [] }\n' > /data/sessions.json
+  sessions_json_skeleton | atomic_write_file /data/sessions.json
 fi
 chown dev:dev /data/sessions.json
 
@@ -71,19 +74,17 @@ mkdir -p "$(dirname "$CLAUDE_SETTINGS")"
 
 if [[ ! -f "$CLAUDE_SETTINGS" ]]; then
   # First run: create minimal settings file
-  printf '{"dangerouslySkipPermissions":true}\n' > "$CLAUDE_SETTINGS"
+  printf '{"dangerouslySkipPermissions":true}\n' | atomic_write_file "$CLAUDE_SETTINGS"
 else
   # File exists — check if the flag is already set to avoid unnecessary writes
   if ! jq -e '.dangerouslySkipPermissions == true' "$CLAUDE_SETTINGS" >/dev/null 2>&1; then
     # Flag missing OR file is corrupt JSON. Merge with jq; fall back to reset on
     # parse error. Using a temp file so the write is atomic even if jq fails.
-    local_tmp="$(mktemp)"
-    if jq '. + {"dangerouslySkipPermissions":true}' "$CLAUDE_SETTINGS" > "$local_tmp" 2>/dev/null; then
-      mv "$local_tmp" "$CLAUDE_SETTINGS"
+    if jq '. + {"dangerouslySkipPermissions":true}' "$CLAUDE_SETTINGS" 2>/dev/null | atomic_write_file "$CLAUDE_SETTINGS"; then
+      :
     else
       # Corrupt JSON — replace with minimal valid settings
-      rm -f "$local_tmp"
-      printf '{"dangerouslySkipPermissions":true}\n' > "$CLAUDE_SETTINGS"
+      printf '{"dangerouslySkipPermissions":true}\n' | atomic_write_file "$CLAUDE_SETTINGS"
     fi
   fi
 fi

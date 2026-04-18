@@ -91,6 +91,12 @@ done
 
 SESSION_REF="${POSITIONAL_ARGS[0]:-}"
 
+if [[ "${#POSITIONAL_ARGS[@]}" -gt 1 ]]; then
+  echo "Unexpected extra arguments: ${POSITIONAL_ARGS[*]:1}" >&2
+  echo "Usage: code $CMD [options] [name|id]" >&2
+  exit 1
+fi
+
 if [[ ! -f "$CONFIG_PATH" ]]; then
   echo "Config file not found: $CONFIG_PATH" >&2
   echo "Run this first: bash $REPO_DIR/install.sh" >&2

@@ -2,8 +2,11 @@
 .env
 data/claude/
 data/codex/
+data/npm-global/
+data/pip-user/
 data/home/
 data/sessions.json
+data/sessions.json.lock
 
 # Keep the data directory structure
 !data/.gitkeep

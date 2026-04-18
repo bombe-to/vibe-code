@@ -51,6 +51,34 @@ json_field() {
   jq -r "$filter // \"$fallback\"" <<< "$json" 2>/dev/null || echo "$fallback"
 }
 
+# ── JSON file helpers (require jq) ────────────────────────────────────────────
+
+json_file_valid() {
+  local path="$1"
+  jq '.' "$path" >/dev/null 2>&1
+}
+
+sessions_json_skeleton() {
+  printf '{ "version": 1, "sessions": [] }\n'
+}
+
+atomic_write_file() {
+  # Usage: printf 'content' | atomic_write_file /path/to/file
+  # Writes stdin to a temp file in the target directory, then atomically renames
+  # it into place. Keeping the temp file in the same directory ensures mv is a
+  # rename on the same filesystem.
+  local target="$1"
+  local target_dir tmp
+
+  target_dir="$(dirname "$target")"
+  mkdir -p "$target_dir"
+  tmp="$(mktemp "${target}.tmp.XXXXXX")"
+  cat > "$tmp"
+  chmod 600 "$tmp"
+  chown dev:dev "$tmp" 2>/dev/null || true
+  mv "$tmp" "$target"
+}
+
 # ── Timestamps ────────────────────────────────────────────────────────────────
 # ISO 8601 UTC timestamp at seconds precision, e.g. 2026-04-18T10:30:00Z
 now_iso() {
