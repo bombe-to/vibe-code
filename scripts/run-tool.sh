@@ -19,11 +19,12 @@ source /scripts/lib.sh
 source /scripts/session-manager.sh
 
 TOOL="${1:-}"
-SESSION_REF="${2:-}"   # name or ID, empty = new session
+SESSION_REF="${2:-}"   # name or ID to resume, OR desired name for a new session
 HOST_CWD="${HOST_CWD:-$PWD}"
 CONFIG_PATH="${CODE_WRAPPER_CONFIG_PATH:-}"
 CLAUDE_AUTH_MODE_OVERRIDE="${CLAUDE_AUTH_MODE_OVERRIDE:-}"
 EXIT_CODE=0
+PRESET_NAME=""   # name pre-set by user at launch (skips end-of-session prompt)
 
 # ── 1. Validate tool argument ─────────────────────────────────────────────────
 if [[ "$TOOL" != "claude" && "$TOOL" != "codex" ]]; then
@@ -42,22 +43,26 @@ WORKDIR="$HOST_CWD"
 SESSION_ID=""
 
 if [[ -n "$SESSION_REF" ]]; then
-  if SESSION_JSON="$(session_find "$SESSION_REF" "$TOOL")"; then
-    :
+  SESSION_JSON=""
+  SESSION_FIND_RC=0
+  SESSION_JSON="$(session_find "$SESSION_REF" "$TOOL")" || SESSION_FIND_RC=$?
+
+  if [[ $SESSION_FIND_RC -eq 0 ]]; then
+    # Found existing session — resume it
+    INTERNAL_ID="$(jq -r '.internal_id // ""' <<< "$SESSION_JSON")"
+    WORKDIR="$(jq -r '.workdir // ""' <<< "$SESSION_JSON")"
+    SESSION_ID="$(jq -r '.id // ""' <<< "$SESSION_JSON")"
+  elif [[ $SESSION_FIND_RC -eq 1 ]]; then
+    # Not found — treat SESSION_REF as desired name for a new session
+    PRESET_NAME="$SESSION_REF"
+    echo "No session '$SESSION_REF' found — starting new session with that name." >&2
+  elif [[ $SESSION_FIND_RC -eq 2 ]]; then
+    echo "Ambiguous session '$SESSION_REF' for $TOOL:" >&2
+    echo "$SESSION_JSON" >&2
+    exit 1
   else
-    rc=$?
-    if [[ $rc -eq 2 ]]; then
-      echo "Ambiguous session '$SESSION_REF' for $TOOL:" >&2
-      echo "$SESSION_JSON" >&2
-    else
-      echo "No session '$SESSION_REF' for $TOOL" >&2
-    fi
     exit 1
   fi
-
-  INTERNAL_ID="$(jq -r '.internal_id // ""' <<< "$SESSION_JSON")"
-  WORKDIR="$(jq -r '.workdir // ""' <<< "$SESSION_JSON")"
-  SESSION_ID="$(jq -r '.id // ""' <<< "$SESSION_JSON")"
 fi
 
 # ── 3. Change to working directory ───────────────────────────────────────────
@@ -203,8 +208,11 @@ _capture_session_id() {
 
 # ── 6. Prompt for name and persist the session ───────────────────────────────
 _post_session() {
-  session_prompt_name "$SESSION_ID" "$TOOL"
-  local name="${SESSION_PROMPT_NAME:-}"
+  local name="${PRESET_NAME:-}"
+  if [[ -z "$name" ]]; then
+    session_prompt_name "$SESSION_ID" "$TOOL"
+    name="${SESSION_PROMPT_NAME:-}"
+  fi
   session_save "$SESSION_ID" "$TOOL" "$INTERNAL_ID" "$WORKDIR" "$name" >/dev/null
 }
 

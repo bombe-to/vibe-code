@@ -91,7 +91,7 @@ done
 
 SESSION_REF="${POSITIONAL_ARGS[0]:-}"
 
-if [[ "${#POSITIONAL_ARGS[@]}" -gt 1 ]]; then
+if [[ "$CMD" != "task" && "${#POSITIONAL_ARGS[@]}" -gt 1 ]]; then
   echo "Unexpected extra arguments: ${POSITIONAL_ARGS[*]:1}" >&2
   echo "Usage: code $CMD [options] [name|id]" >&2
   exit 1
@@ -159,56 +159,49 @@ _cmd_rm() {
   "${COMPOSE_CMD[@]}" -f "$REPO_DIR/docker-compose.yml" --env-file "$ENV_FILE" exec -T dev /scripts/session-manager.sh delete "$ref"
 }
 
-# ── Subcommand: task ─────────────────────────────────────────────────────────
-# TODO (Codex): Implement _cmd_task
-#
-# Requirements:
-#   - Parse subcommand from $1: create|run|list|status|output|delete
-#   - Pass remaining args through to /scripts/task-manager.sh inside the container
-#   - Use -T (no tty) for create/delete/status/output/list
-#   - Use -it for 'run' so the user can see streaming output from Codex
-#   - The TASKS_DIR env var should come from config/settings.yml orchestration.tasks_dir;
-#     pass it as -e TASKS_DIR=... to docker exec so the container script picks it up
-#   - For 'create': if the second positional arg is a local file path that exists on the
-#     HOST, copy it into the container first with 'docker cp' before calling task-manager.sh
-#     If it's inline text, pass it directly (the container script handles both).
-#
-# Exit codes: mirror task-manager.sh exit code
 _cmd_task() {
-  # TODO: implement
   local sub="${1:-}"
-  if [[ -z "$sub" ]]; then
-    echo "Usage: code task <create|run|list|status|output|delete> [args]" >&2
-    exit 1
-  fi
-  echo "code task: not yet implemented" >&2
-  exit 1
-}
+  local tasks_dir="/data/tasks"
+  shift || true
 
-# ── Subcommand: task ─────────────────────────────────────────────────────────
-# TODO (Codex): Implement _cmd_task
-#
-# Requirements:
-#   - Parse subcommand from $1: create|run|list|status|output|delete
-#   - Pass remaining args through to /scripts/task-manager.sh inside the container
-#   - Use -T (no tty) for create/delete/status/output/list
-#   - Use -it for 'run' so the user can see streaming output from Codex
-#   - The TASKS_DIR env var should come from config/settings.yml orchestration.tasks_dir;
-#     pass it as -e TASKS_DIR=... to docker exec so the container script picks it up
-#   - For 'create': if the second positional arg is a local file path that exists on the
-#     HOST, copy it into the container first with 'docker cp' before calling task-manager.sh
-#     If it's inline text, pass it directly (the container script handles both).
-#
-# Exit codes: mirror task-manager.sh exit code
-_cmd_task() {
-  # TODO: implement
-  local sub="${1:-}"
-  if [[ -z "$sub" ]]; then
-    echo "Usage: code task <create|run|list|status|output|delete> [args]" >&2
-    exit 1
+  _require_config_file
+  if command -v yq >/dev/null 2>&1; then
+    tasks_dir="$(yq -r '.orchestration.tasks_dir // "/data/tasks"' "$CONFIG_PATH" 2>/dev/null || echo "/data/tasks")"
   fi
-  echo "code task: not yet implemented" >&2
-  exit 1
+
+  case "$sub" in
+    create|list|status|output|delete)
+      _require_env_file
+      _ensure_running
+      if [[ "$sub" == "create" && $# -ge 2 && -f "${2:-}" ]]; then
+        local tmp_name
+        tmp_name="task-spec-$(date +%s).md"
+        docker cp "$2" "claud-dev:/tmp/$tmp_name"
+        set -- "$1" "/tmp/$tmp_name" "${@:3}"
+      fi
+      "${COMPOSE_CMD[@]}" -f "$REPO_DIR/docker-compose.yml" --env-file "$ENV_FILE" \
+        exec -T \
+        -e TASKS_DIR="$tasks_dir" \
+        dev /scripts/task-manager.sh "$sub" "$@"
+      ;;
+    run)
+      _require_env_file
+      _ensure_running
+      "${COMPOSE_CMD[@]}" -f "$REPO_DIR/docker-compose.yml" --env-file "$ENV_FILE" \
+        exec -it \
+        -e TASKS_DIR="$tasks_dir" \
+        dev /scripts/task-manager.sh run "$@"
+      ;;
+    "")
+      echo "Usage: code task <create|run|list|status|output|delete> [args]" >&2
+      exit 1
+      ;;
+    *)
+      echo "Unknown task subcommand: $sub" >&2
+      echo "Usage: code task <create|run|list|status|output|delete> [args]" >&2
+      exit 1
+      ;;
+  esac
 }
 
 # ── Subcommand: claude / codex ────────────────────────────────────────────────
@@ -225,17 +218,18 @@ _cmd_run_tool() {
   _require_config_file
   _ensure_running
 
-  # Attach to the container interactively and run the tool.
-  # -it is required for interactive terminal tools.
-  # We pass the current host working directory as an env var so run-tool.sh
-  # can cd to the right place inside the container.
+  # Run inside a tmux session so the process survives SSH disconnects.
+  # tmux new-session -A: attach if session exists, create if not.
+  # Session name is scoped to tool so claude and codex get separate windows.
+  local tmux_session="claud-dev-${tool}"
   "${COMPOSE_CMD[@]}" -f "$REPO_DIR/docker-compose.yml" --env-file "$ENV_FILE" exec \
     -it \
     -e HOST_CWD="$PWD" \
     -e CODE_WRAPPER_CONFIG_PATH="$CONFIG_PATH" \
     -e CLAUDE_AUTH_MODE_OVERRIDE="$CLAUDE_AUTH_OVERRIDE" \
     dev \
-    /scripts/run-tool.sh "$tool" "$session_ref"
+    tmux new-session -A -s "$tmux_session" \
+      /scripts/run-tool.sh "$tool" "$session_ref"
 }
 
 # ── Helper: ensure container is running ──────────────────────────────────────

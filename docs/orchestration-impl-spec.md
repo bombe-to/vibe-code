@@ -98,21 +98,33 @@ Use `atomic_write_file` for all writes. Print the name to stdout on success.
 
 ---
 
-**`task_run <name>`**
+**`task_run <name> [--wait]`**
+
+**Default: ASYNC** — SSH-resilient. Connection drop = task keeps running.
+**`--wait`**: block and stream live.
 
 1. `_require_task "$name"`
-2. Check status is `pending` or `failed`; reject `running`/`done` with a clear message
+2. Check status is `pending` or `failed`; reject `running`/`done`
 3. `_task_set_status "$name" "running"`
 4. Get `tool`, `workdir`, `codex_session_id` from metadata via `_task_get_field`
-5. Set `output_file="$(_task_output "$name")"`
-6. Run (pass `codex_session_id` so Codex resumes the existing project session):
-   ```bash
-   EXIT_CODE=0
-   CODEX_SESSION_ID="$codex_session_id" \
-   /scripts/run-headless.sh "$tool" "$(_task_spec "$name")" \
-     --workdir "$workdir" \
-     --output-file "$output_file" || EXIT_CODE=$?
-   ```
+
+**Async launch:**
+```bash
+local log="$(_task_output "$name")"
+(
+  local ec=0
+  CODEX_SESSION_ID="$codex_session_id" \
+  /scripts/run-headless.sh "$tool" "$(_task_spec "$name")" \
+    --workdir "$workdir" --output-file "$log" || ec=$?
+  _task_set_status "$name" "$([ $ec -eq 0 ] && echo done || echo failed)"
+  jq --argjson ec $ec '. + {"exit_code": $ec}' "$(_task_meta "$name")" \
+    | atomic_write_file "$(_task_meta "$name")"
+) </dev/null >>"$log" 2>&1 &
+disown
+echo "Task '$name' running in background. Check: task_output $name"
+```
+
+**Sync (--wait):** same but foreground + tee to stdout.
 7. Write `exit_code` to metadata:
    ```bash
    jq --argjson ec "$EXIT_CODE" '. + {"exit_code": $argjson}' \

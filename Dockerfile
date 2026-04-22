@@ -12,6 +12,7 @@ RUN apt-get update \
         sqlite3 \
         util-linux \
         uuid-runtime \
+        tmux \
         python3 \
         python3-pip \
         sudo \

@@ -66,63 +66,93 @@ cd "$WORKDIR"
 # Passed in from task_run via env var or argument.
 # If set, Codex will resume this session instead of starting fresh.
 CODEX_SESSION_ID="${CODEX_SESSION_ID:-}"
+CMD=()
 
 # ── Build the command ─────────────────────────────────────────────────────────
-# TODO (Codex): Implement _build_codex_headless_cmd
-#
-# Requirements:
-#   - Read disable_sandbox and common_args from CONFIG_PATH (same as run-tool.sh)
-#   - Check `codex --help` for the non-interactive/headless input flag.
-#     Likely options: `codex --input "text"` or `codex "text"` as positional arg.
-#   - Add --dangerously-bypass-approvals-and-sandbox when disable_sandbox=true
-#   - Use a global CMD array (the caller runs "${CMD[@]}")
-#
-#   SESSION REUSE (key requirement):
-#   - If $CODEX_SESSION_ID is non-empty: add the resume flag BEFORE the prompt.
-#     For Codex CLI the resume pattern is typically:
-#       codex resume <session_id> [--input "additional prompt"]
-#     OR: codex [flags] --session <session_id> "prompt"
-#     Check `codex resume --help` to confirm the exact syntax.
-#   - If $CODEX_SESSION_ID is empty: start a fresh session (no resume flag)
-#
-# Hint: look at _launch_codex in run-tool.sh for the flag logic.
 _build_codex_headless_cmd() {
-  # TODO: implement
-  echo "_build_codex_headless_cmd: not yet implemented" >&2
-  exit 1
+  local disable_sandbox
+  local sandbox_mode
+  local approval_policy
+  local common_args=()
+
+  # Flags must come before subcommand — codex <flags> [resume <id>] <prompt>
+  CMD=(codex)
+
+  disable_sandbox="$(config_bool "$CONFIG_PATH" '.defaults.codex.disable_sandbox' 'true')"
+  if [[ "$disable_sandbox" == "true" ]]; then
+    CMD+=(--dangerously-bypass-approvals-and-sandbox)
+  else
+    sandbox_mode="$(config_string "$CONFIG_PATH" '.defaults.codex.sandbox_mode' 'workspace-write')"
+    approval_policy="$(config_string "$CONFIG_PATH" '.defaults.codex.approval_policy' 'on-request')"
+    CMD+=(--sandbox "$sandbox_mode" --ask-for-approval "$approval_policy")
+  fi
+
+  mapfile -t common_args < <(config_list "$CONFIG_PATH" '.defaults.codex.common_args')
+  CMD+=("${common_args[@]}")
+
+  if [[ -n "$CODEX_SESSION_ID" ]]; then
+    CMD+=(resume "$CODEX_SESSION_ID")
+  fi
+
+  CMD+=("$PROMPT")
 }
 
-# TODO (Codex): Implement _build_claude_headless_cmd
-#
-# Requirements:
-#   - Claude Code non-interactive: `claude --print "<prompt>"` (check `claude --help`)
-#     The --print flag outputs the response and exits without interactive mode.
-#   - Read auth_mode, disable_permissions, common_args from CONFIG_PATH
-#   - Apply same auth_mode logic as _launch_claude in run-tool.sh
-#   - Do NOT use --resume
-#
-# Note: Claude headless is less common — Codex is the default implementation tool.
 _build_claude_headless_cmd() {
-  # TODO: implement
-  echo "_build_claude_headless_cmd: not yet implemented" >&2
-  exit 1
+  local auth_mode="${CLAUDE_AUTH_MODE_OVERRIDE:-}"
+  local disable_permissions
+  local common_args=()
+  local mode_args=()
+
+  CMD=(claude)
+
+  if [[ -z "$auth_mode" ]]; then
+    auth_mode="$(config_string "$CONFIG_PATH" '.defaults.claude.auth_mode' 'abo')"
+  fi
+
+  mapfile -t common_args < <(config_list "$CONFIG_PATH" '.defaults.claude.common_args')
+  CMD+=("${common_args[@]}")
+
+  disable_permissions="$(config_bool "$CONFIG_PATH" '.defaults.claude.disable_permissions' 'true')"
+  if [[ "$disable_permissions" == "true" ]]; then
+    CMD+=(--dangerously-skip-permissions)
+  fi
+
+  case "$auth_mode" in
+    api)
+      mapfile -t mode_args < <(config_list "$CONFIG_PATH" '.defaults.claude.api_args')
+      if [[ -z "${ANTHROPIC_API_KEY:-}" ]]; then
+        echo "Claude API mode selected but ANTHROPIC_API_KEY is empty in .env" >&2
+        exit 1
+      fi
+      ;;
+    abo)
+      unset ANTHROPIC_API_KEY ANTHROPIC_BASE_URL
+      mapfile -t mode_args < <(config_list "$CONFIG_PATH" '.defaults.claude.abo_args')
+      ;;
+    *)
+      echo "Unsupported Claude auth_mode in $CONFIG_PATH: $auth_mode" >&2
+      exit 1
+      ;;
+  esac
+
+  CMD+=("${mode_args[@]}")
+  CMD+=(--print "$PROMPT")
 }
 
 # ── Run ───────────────────────────────────────────────────────────────────────
-# TODO (Codex): Wire up the execution
-#
-# Requirements:
-#   1. Call the appropriate _build_*_headless_cmd to get CMD array
-#   2. Run the command, capturing combined stdout+stderr
-#   3. If OUTPUT_FILE is set: tee output to both stdout AND output file
-#      (so the caller sees it AND it's persisted)
-#      Use: "${CMD[@]}" 2>&1 | tee "$OUTPUT_FILE"
-#   4. Propagate the exit code of the tool (not tee):
-#      Use PIPESTATUS[0] after the pipe, or set -o pipefail (already set)
-#   5. Print a final line to stderr: "run-headless: exit $EXIT_CODE"
-#      (so callers can distinguish tool output from the wrapper message)
-#
-# Current placeholder: just show what would run
-echo "[run-headless] TOOL=$TOOL WORKDIR=$WORKDIR SPEC_FILE=$SPEC_FILE" >&2
-echo "[run-headless] Not yet implemented — TODO for Codex" >&2
-exit 1
+if [[ "$TOOL" == "codex" ]]; then
+  _build_codex_headless_cmd
+else
+  _build_claude_headless_cmd
+fi
+
+EXIT_CODE=0
+if [[ -n "$OUTPUT_FILE" ]]; then
+  "${CMD[@]}" 2>&1 | tee "$OUTPUT_FILE" || true
+  EXIT_CODE="${PIPESTATUS[0]}"
+else
+  "${CMD[@]}" 2>&1 || EXIT_CODE=$?
+fi
+
+echo "run-headless: exit $EXIT_CODE" >&2
+exit "$EXIT_CODE"

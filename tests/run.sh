@@ -21,6 +21,15 @@ IMAGE="claud-dev:latest"
 TEST_CONTAINER="claud-dev-test-unit"
 TEST_DATA="$REPO_DIR/tests/data-unit"
 
+if docker compose version >/dev/null 2>&1; then
+  COMPOSE_CMD=(docker compose)
+elif command -v docker-compose >/dev/null 2>&1; then
+  COMPOSE_CMD=(docker-compose)
+else
+  echo "ERROR: neither 'docker compose' nor 'docker-compose' found" >&2
+  exit 1
+fi
+
 # ── Counters (aggregated across test files) ───────────────────────────────────
 
 TOTAL_PASS=0
@@ -95,6 +104,10 @@ _run_inside_test() {
   return $RC
 }
 
+_ensure_fresh_image() {
+  "${COMPOSE_CMD[@]}" -f "$REPO_DIR/docker-compose.yml" build >/dev/null
+}
+
 # ── Prerequisite check ────────────────────────────────────────────────────────
 
 echo "══════════════════════════════════════════════════════"
@@ -132,9 +145,10 @@ fi
 
 # ── In-container unit tests ───────────────────────────────────────────────────
 
-if [[ "$FILTER" == "all" || "$FILTER" == "unit" || "$FILTER" == "concurrent" ]]; then
+if [[ "$FILTER" == "all" || "$FILTER" == "unit" || "$FILTER" == "concurrent" || "$FILTER" == "orchestration" ]]; then
   echo ""
   echo "▶ Starting test container..."
+  _ensure_fresh_image
   _stop_test_container   # clean up any leftover
   _start_test_container
   trap _stop_test_container EXIT
