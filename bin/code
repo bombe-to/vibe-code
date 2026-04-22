@@ -185,6 +185,32 @@ _cmd_task() {
   exit 1
 }
 
+# ── Subcommand: task ─────────────────────────────────────────────────────────
+# TODO (Codex): Implement _cmd_task
+#
+# Requirements:
+#   - Parse subcommand from $1: create|run|list|status|output|delete
+#   - Pass remaining args through to /scripts/task-manager.sh inside the container
+#   - Use -T (no tty) for create/delete/status/output/list
+#   - Use -it for 'run' so the user can see streaming output from Codex
+#   - The TASKS_DIR env var should come from config/settings.yml orchestration.tasks_dir;
+#     pass it as -e TASKS_DIR=... to docker exec so the container script picks it up
+#   - For 'create': if the second positional arg is a local file path that exists on the
+#     HOST, copy it into the container first with 'docker cp' before calling task-manager.sh
+#     If it's inline text, pass it directly (the container script handles both).
+#
+# Exit codes: mirror task-manager.sh exit code
+_cmd_task() {
+  # TODO: implement
+  local sub="${1:-}"
+  if [[ -z "$sub" ]]; then
+    echo "Usage: code task <create|run|list|status|output|delete> [args]" >&2
+    exit 1
+  fi
+  echo "code task: not yet implemented" >&2
+  exit 1
+}
+
 # ── Subcommand: claude / codex ────────────────────────────────────────────────
 _cmd_run_tool() {
   local tool="$1"          # 'claude' or 'codex'
