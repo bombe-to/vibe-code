@@ -54,9 +54,9 @@ chown dev:dev /home/dev /workspace /data
 if [[ ! -s /data/sessions.json ]]; then
   sessions_json_skeleton | atomic_write_file /data/sessions.json
 fi
-# Validate JSON with jq; reset to empty skeleton if corrupt
-if ! json_file_valid /data/sessions.json; then
-  echo "entrypoint: sessions.json was corrupt — resetting." >&2
+# Validate sessions.json schema; reset to empty skeleton if corrupt or invalid
+if ! sessions_json_file_valid /data/sessions.json; then
+  echo "entrypoint: sessions.json was invalid — resetting." >&2
   sessions_json_skeleton | atomic_write_file /data/sessions.json
 fi
 chown dev:dev /data/sessions.json

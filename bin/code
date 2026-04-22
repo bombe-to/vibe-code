@@ -35,13 +35,7 @@ if [[ ! -f "$REPO_DIR/docker-compose.yml" ]]; then
   exit 1
 fi
 
-# Explicit check so the error is "run install.sh" rather than a cryptic
-# docker-compose message about a missing --env-file argument.
-if [[ ! -f "$REPO_DIR/.env" ]]; then
-  echo "No .env file found. Run this first: bash $REPO_DIR/install.sh" >&2
-  exit 1
-fi
-
+ENV_FILE="$REPO_DIR/.env"
 CONFIG_PATH="$REPO_DIR/config/settings.yml"
 
 if docker compose version >/dev/null 2>&1; then
@@ -97,12 +91,6 @@ if [[ "${#POSITIONAL_ARGS[@]}" -gt 1 ]]; then
   exit 1
 fi
 
-if [[ ! -f "$CONFIG_PATH" ]]; then
-  echo "Config file not found: $CONFIG_PATH" >&2
-  echo "Run this first: bash $REPO_DIR/install.sh" >&2
-  exit 1
-fi
-
 # ── Subcommand: help ──────────────────────────────────────────────────────────
 _usage() {
   cat <<EOF
@@ -137,8 +125,9 @@ _cmd_ls() {
     echo "Invalid filter '$filter'. Use 'claude' or 'codex'." >&2
     exit 1
   fi
+  _require_env_file
   _ensure_running
-  "${COMPOSE_CMD[@]}" -f "$REPO_DIR/docker-compose.yml" --env-file "$REPO_DIR/.env" exec -T dev /scripts/session-manager.sh list "$filter"
+  "${COMPOSE_CMD[@]}" -f "$REPO_DIR/docker-compose.yml" --env-file "$ENV_FILE" exec -T dev /scripts/session-manager.sh list "$filter"
 }
 
 # ── Subcommand: rm ────────────────────────────────────────────────────────────
@@ -148,8 +137,9 @@ _cmd_rm() {
     echo "Usage: code rm <name|id>" >&2
     exit 1
   fi
+  _require_env_file
   _ensure_running
-  "${COMPOSE_CMD[@]}" -f "$REPO_DIR/docker-compose.yml" --env-file "$REPO_DIR/.env" exec -T dev /scripts/session-manager.sh delete "$ref"
+  "${COMPOSE_CMD[@]}" -f "$REPO_DIR/docker-compose.yml" --env-file "$ENV_FILE" exec -T dev /scripts/session-manager.sh delete "$ref"
 }
 
 # ── Subcommand: claude / codex ────────────────────────────────────────────────
@@ -162,13 +152,15 @@ _cmd_run_tool() {
     exit 1
   fi
 
+  _require_env_file
+  _require_config_file
   _ensure_running
 
   # Attach to the container interactively and run the tool.
   # -it is required for interactive terminal tools.
   # We pass the current host working directory as an env var so run-tool.sh
   # can cd to the right place inside the container.
-  "${COMPOSE_CMD[@]}" -f "$REPO_DIR/docker-compose.yml" --env-file "$REPO_DIR/.env" exec \
+  "${COMPOSE_CMD[@]}" -f "$REPO_DIR/docker-compose.yml" --env-file "$ENV_FILE" exec \
     -it \
     -e HOST_CWD="$PWD" \
     -e CODE_WRAPPER_CONFIG_PATH="$CONFIG_PATH" \
@@ -183,7 +175,7 @@ _ensure_running() {
   running="$(docker inspect -f '{{.State.Running}}' claud-dev 2>/dev/null || true)"
   if [[ "$running" != "true" ]]; then
     echo "Starting claud-dev container..." >&2
-    "${COMPOSE_CMD[@]}" -f "$REPO_DIR/docker-compose.yml" --env-file "$REPO_DIR/.env" up -d
+    "${COMPOSE_CMD[@]}" -f "$REPO_DIR/docker-compose.yml" --env-file "$ENV_FILE" up -d
   fi
 
   for _ in 1 2 3 4 5; do
@@ -194,6 +186,21 @@ _ensure_running() {
 
   echo "claud-dev container did not become ready." >&2
   exit 1
+}
+
+_require_env_file() {
+  if [[ ! -f "$ENV_FILE" ]]; then
+    echo "No .env file found. Run this first: bash $REPO_DIR/install.sh" >&2
+    exit 1
+  fi
+}
+
+_require_config_file() {
+  if [[ ! -f "$CONFIG_PATH" ]]; then
+    echo "Config file not found: $CONFIG_PATH" >&2
+    echo "Run this first: bash $REPO_DIR/install.sh" >&2
+    exit 1
+  fi
 }
 
 # File ownership: files created inside the container in the mounted host-home

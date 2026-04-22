@@ -42,8 +42,8 @@ _ensure_sessions_file() {
     sessions_json_skeleton | atomic_write_file "$SESSIONS_FILE"
     return
   fi
-  if ! json_file_valid "$SESSIONS_FILE"; then
-    echo "sessions.json was corrupt — resetting to empty." >&2
+  if ! sessions_json_file_valid "$SESSIONS_FILE"; then
+    echo "sessions.json was invalid — resetting to empty." >&2
     sessions_json_skeleton | atomic_write_file "$SESSIONS_FILE"
   fi
 }

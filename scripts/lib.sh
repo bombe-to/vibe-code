@@ -59,6 +59,11 @@ json_file_valid() {
   jq '.' "$path" >/dev/null 2>&1
 }
 
+sessions_json_file_valid() {
+  local path="$1"
+  jq -e '.version == 1 and (.sessions | type == "array")' "$path" >/dev/null 2>&1
+}
+
 sessions_json_skeleton() {
   printf '{ "version": 1, "sessions": [] }\n'
 }
