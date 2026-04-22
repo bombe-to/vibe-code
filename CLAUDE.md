@@ -25,6 +25,7 @@ When the user exits you, they are asked to name the session. Next time, they can
 | `/home/dev/.npm-global/`   | npm global packages (persisted via volume) |
 | `/home/dev/.local/`        | pip user packages (persisted via volume) |
 | `/data/sessions.json`      | Session index (shared with host) |
+| `/data/tasks/`             | Orchestration tasks (specs, outputs, status) |
 | `/scripts/`                | Container management scripts |
 | `/config/settings.yml`     | Wrapper settings: Claude auth mode, Codex sandbox behavior, default args |
 | `/repo/.env`               | API keys, API endpoints, and host-specific values |
@@ -32,7 +33,7 @@ When the user exits you, they are asked to name the session. Next time, they can
 
 ## The user's working directory
 
-The host's current directory is mounted at the same absolute path inside the container. So if the user is working in `/home/morphiny/my-project` on the host, that same path is available here.
+The host's current directory is mounted at the same absolute path inside the container. So if the user is working in `/home/alice/my-project` on the host, that same path is available here.
 
 ## What the user expects from you
 
@@ -58,4 +59,62 @@ code claude                # start a new session here
 code claude --useApi       # start Claude with API auth from config/settings.yml
 code claude my-feature     # resume by name
 code codex my-feature      # resume codex session by name
+```
+
+## Orchestration: delegating work to Codex
+
+You can spawn a headless Codex instance to implement tasks while you plan and review.
+This is the preferred workflow for implementation-heavy work.
+
+**How it works:**
+1. You write a task spec (what Codex should implement, with full context)
+2. `task_create` saves it; `task_run` launches Codex non-interactively
+3. Codex implements, output is captured in `/data/tasks/<name>/output.md`
+4. You read the output, review with `git diff`, and iterate if needed
+
+**From inside this container (via Bash tool):**
+```bash
+# Source the task manager
+source /scripts/task-manager.sh
+
+# Create a task (inline spec or path to a spec file)
+task_create "auth-impl" "Implement JWT auth in src/auth.ts using jsonwebtoken.
+Context: Express app, users stored in PostgreSQL via prisma.
+Requirements:
+- POST /auth/login returns signed JWT
+- Middleware validateJwt for protected routes
+- Tests in src/auth.test.ts" \
+  --tool codex --workdir /home/alice/my-project
+
+# Run it (blocks until Codex finishes, streams output)
+task_run "auth-impl"
+
+# Check output
+task_output "auth-impl"
+
+# List all tasks
+task_list
+```
+
+**Writing good specs for Codex:**
+- Include the full file paths to touch
+- Mention existing patterns to follow (e.g. "same style as src/users.ts")
+- List explicit requirements, not just "implement X"
+- If fixing a test failure: paste the exact error message into the spec
+- Keep specs focused — one logical unit per task
+
+**Iterating:**
+```bash
+# If Codex output shows errors or tests fail, create a follow-up task:
+task_create "auth-impl-fix" "The previous auth implementation failed:
+<paste relevant error here>
+Fix: <specific thing to fix>" --tool codex --workdir /home/alice/my-project
+task_run "auth-impl-fix"
+```
+
+**From the host (user-facing):**
+```
+code task list
+code task status auth-impl
+code task output auth-impl
 ```

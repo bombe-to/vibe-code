@@ -11,6 +11,12 @@
 #   code ls claude                List only Claude sessions
 #   code ls codex                 List only Codex sessions
 #   code rm <name|id>             Delete a session from the index
+#   code task create <name> <spec>  Create a new orchestration task
+#   code task run    <name>         Run a pending task headlessly (Codex)
+#   code task list   [--status X]   List all tasks
+#   code task status <name>         Show task details + spec preview
+#   code task output <name>         Show captured output of a finished task
+#   code task delete <name>         Delete a task
 #   code [subcommand] --config <path>
 #   code help                     Show this help text
 #
@@ -112,18 +118,29 @@ Usage:
   code codex <name|id>          Resume a saved Codex session by name or ID
   code ls [claude|codex]        List saved sessions
   code rm <name|id>             Delete a saved session
+  code task <subcommand>        Manage orchestration tasks (see below)
   code [subcommand] --config <path>
   code help                     Show this help text
+
+Task subcommands:
+  code task create <name> <spec-file-or-text>  Create a task for Codex
+  code task run    <name>                       Run task headlessly, capture output
+  code task list   [--status pending|done|...]  List tasks
+  code task status <name>                       Show task detail + spec preview
+  code task output <name>                       Show Codex output for a finished task
+  code task delete <name>                       Delete a task
 
 Examples:
   code claude
   code claude --useApi
   code claude --useAbo my-feature
-  code claude my-feature
   code codex
   code codex 019d9c59
   code ls claude
   code rm my-feature
+  code task create auth-impl "Implement JWT auth in src/auth.ts"
+  code task run auth-impl
+  code task output auth-impl
 
 Default config:
   $REPO_DIR/config/settings.yml
@@ -150,6 +167,32 @@ _cmd_rm() {
   fi
   _ensure_running
   "${COMPOSE_CMD[@]}" -f "$REPO_DIR/docker-compose.yml" --env-file "$REPO_DIR/.env" exec -T dev /scripts/session-manager.sh delete "$ref"
+}
+
+# ── Subcommand: task ─────────────────────────────────────────────────────────
+# TODO (Codex): Implement _cmd_task
+#
+# Requirements:
+#   - Parse subcommand from $1: create|run|list|status|output|delete
+#   - Pass remaining args through to /scripts/task-manager.sh inside the container
+#   - Use -T (no tty) for create/delete/status/output/list
+#   - Use -it for 'run' so the user can see streaming output from Codex
+#   - The TASKS_DIR env var should come from config/settings.yml orchestration.tasks_dir;
+#     pass it as -e TASKS_DIR=... to docker exec so the container script picks it up
+#   - For 'create': if the second positional arg is a local file path that exists on the
+#     HOST, copy it into the container first with 'docker cp' before calling task-manager.sh
+#     If it's inline text, pass it directly (the container script handles both).
+#
+# Exit codes: mirror task-manager.sh exit code
+_cmd_task() {
+  # TODO: implement
+  local sub="${1:-}"
+  if [[ -z "$sub" ]]; then
+    echo "Usage: code task <create|run|list|status|output|delete> [args]" >&2
+    exit 1
+  fi
+  echo "code task: not yet implemented" >&2
+  exit 1
 }
 
 # ── Subcommand: claude / codex ────────────────────────────────────────────────
@@ -216,6 +259,9 @@ case "$CMD" in
     ;;
   rm)
     _cmd_rm "$SESSION_REF"
+    ;;
+  task)
+    _cmd_task "${POSITIONAL_ARGS[@]+"${POSITIONAL_ARGS[@]}"}"
     ;;
   help|--help|-h)
     _usage
