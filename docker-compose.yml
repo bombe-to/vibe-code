@@ -17,9 +17,9 @@ services:
       # ── User mapping ────────────────────────────────────────────────────────
       # Injected from .env so files created inside the container are owned by
       # the host user, not root.
-      - HOST_UID=${HOST_UID:-1001}
-      - HOST_GID=${HOST_GID:-1001}
-      - HOST_HOME=${HOST_HOME:-/home/morphiny}
+      - HOST_UID=${HOST_UID}
+      - HOST_GID=${HOST_GID}
+      - HOST_HOME=${HOST_HOME}
 
       # ── API keys (optional, only needed as fallback) ─────────────────────
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
@@ -32,6 +32,9 @@ services:
 
     volumes:
       # ── AI tool config & session data (persists across stop/start) ─────────
+      # These directories are the source of truth for sessions and are synced
+      # across machines via the private config repo (data/ is gitignored here
+      # but tracked separately). Do not mount from ~/.claude or ~/.codex directly.
       - ./data/claude:/home/dev/.claude
       - ./data/codex:/home/dev/.codex
 
@@ -48,7 +51,7 @@ services:
       - ./data:/data
 
       # ── Host home directory (read-write so projects are accessible) ─────────
-      # Mounted at the same absolute path so 'cd /home/morphiny/project' works
+      # Mounted at the same absolute path so 'cd $HOST_HOME/project' works
       # identically inside and outside the container.
       # The more-specific mounts above take precedence over this for dotfiles.
-      - ${HOST_HOME:-/home/morphiny}:${HOST_HOME:-/home/morphiny}
+      - ${HOST_HOME}:${HOST_HOME}

@@ -85,13 +85,14 @@ replace_env_value "HOST_HOME" "$HOST_HOME"
 echo "Wrote HOST_UID=$HOST_UID, HOST_GID=$HOST_GID, HOST_HOME=$HOST_HOME to $ENV_FILE"
 
 # ── 3. Create data/ structure ────────────────────────────────────────────────
-mkdir -p "$DATA_DIR/claude" "$DATA_DIR/codex" "$DATA_DIR/npm-global" "$DATA_DIR/pip-user"
+mkdir -p "$DATA_DIR/claude" "$DATA_DIR/codex" "$DATA_DIR/npm-global" "$DATA_DIR/pip-user" "$DATA_DIR/tasks"
 if [[ ! -f "$DATA_DIR/sessions.json" ]]; then
   printf '{ "version": 1, "sessions": [] }\n' > "$DATA_DIR/sessions.json"
 fi
 if ! chown -R "$HOST_UID:$HOST_GID" "$DATA_DIR" 2>/dev/null; then
   sudo chown -R "$HOST_UID:$HOST_GID" "$DATA_DIR"
 fi
+
 
 # ── 4. Add bin/ to PATH ───────────────────────────────────────────────────────
 RC_FILE="$(detect_shell_rc)"

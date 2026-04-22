@@ -228,7 +228,6 @@ assert_ok "sessions file was created" test -f "$SESSIONS_FILE"
 assert_ok "created file is valid JSON" json_file_valid "$SESSIONS_FILE"
 
 section "_ensure_sessions_file: repairs corrupt file"
-rm -f "$SESSIONS_FILE"
 printf 'CORRUPT' > "$SESSIONS_FILE"
 _ensure_sessions_file
 assert_ok "corrupt file was repaired" json_file_valid "$SESSIONS_FILE"

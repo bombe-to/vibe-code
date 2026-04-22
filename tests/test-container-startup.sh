@@ -16,12 +16,9 @@ HOST_GID="$(id -g)"
 # ── Setup / teardown ──────────────────────────────────────────────────────────
 
 _start_container() {
-  local mode="${1:-fresh}"
-  if [[ "$mode" == "fresh" ]]; then
-    rm -rf "$TEST_DATA"
-    mkdir -p "$TEST_DATA/claude" "$TEST_DATA/codex" "$TEST_DATA/npm-global" "$TEST_DATA/pip-user"
-    printf '{}' > "$TEST_DATA/sessions.json"   # intentionally invalid schema to test repair
-  fi
+  rm -rf "$TEST_DATA"
+  mkdir -p "$TEST_DATA/claude" "$TEST_DATA/codex" "$TEST_DATA/npm-global" "$TEST_DATA/pip-user"
+  printf '{}' > "$TEST_DATA/sessions.json"   # intentionally invalid JSON to test repair
 
   docker run -d \
     --name "$TEST_CONTAINER" \
@@ -40,9 +37,6 @@ _start_container() {
 
 _stop_container() {
   docker rm -f "$TEST_CONTAINER" >/dev/null 2>&1 || true
-}
-
-_reset_data() {
   rm -rf "$TEST_DATA"
 }
 
@@ -50,7 +44,7 @@ _exec() {
   docker exec "$TEST_CONTAINER" "$@"
 }
 
-trap '_stop_container; _reset_data' EXIT
+trap _stop_container EXIT
 
 # ── Tests ─────────────────────────────────────────────────────────────────────
 
@@ -85,7 +79,8 @@ section "Container startup: corrupt sessions.json is repaired"
 # Write corrupt JSON directly on the host (same file, different lifecycle)
 printf 'NOT JSON' > "$TEST_DATA/sessions.json"
 _stop_container
-_start_container restart   # re-run entrypoint without wiping persisted data
+trap _stop_container EXIT
+_start_container   # re-run entrypoint
 
 assert_ok "corrupt sessions.json was repaired" _exec jq '.' /data/sessions.json
 assert_json_eq "repaired sessions.json has empty sessions array" \
@@ -97,7 +92,7 @@ section "Container startup: existing Claude settings are merged, not overwritten
 docker exec "$TEST_CONTAINER" bash -c \
   'printf '"'"'{"myCustomKey":true}'"'"' > /home/dev/.claude/settings.json'
 _stop_container
-_start_container restart
+_start_container
 
 MERGED="$(_exec cat /home/dev/.claude/settings.json)"
 assert_contains "custom key preserved after restart" "$MERGED" "myCustomKey"

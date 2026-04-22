@@ -2,6 +2,7 @@
 .env
 data/claude/
 data/codex/
+data/tasks/
 data/npm-global/
 data/pip-user/
 data/home/

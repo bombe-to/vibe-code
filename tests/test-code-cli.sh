@@ -16,11 +16,9 @@ TMP_ENV="$REPO_DIR/.env.test-backup"
 
 _hide_env() {
   [[ -f "$REAL_ENV" ]] && mv "$REAL_ENV" "$TMP_ENV"
-  return 0
 }
 _restore_env() {
   [[ -f "$TMP_ENV" ]] && mv "$TMP_ENV" "$REAL_ENV"
-  return 0
 }
 trap _restore_env EXIT
 

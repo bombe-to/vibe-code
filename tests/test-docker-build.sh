@@ -9,21 +9,12 @@ source "$REPO_DIR/tests/helpers.sh"
 
 IMAGE="claud-dev:latest"
 
-if docker compose version >/dev/null 2>&1; then
-  COMPOSE_CMD=(docker compose)
-elif command -v docker-compose >/dev/null 2>&1; then
-  COMPOSE_CMD=(docker-compose)
-else
-  echo "Neither 'docker compose' nor 'docker-compose' is available." >&2
-  exit 1
-fi
-
 # ── Build ─────────────────────────────────────────────────────────────────────
 
 section "Docker image build"
 
 assert_ok "docker-compose build succeeds" \
-  "${COMPOSE_CMD[@]}" -f "$REPO_DIR/docker-compose.yml" build --no-cache
+  docker compose -f "$REPO_DIR/docker-compose.yml" build --no-cache
 
 # ── Required binaries ─────────────────────────────────────────────────────────
 

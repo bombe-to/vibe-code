@@ -6,7 +6,8 @@
 #   bash tests/run.sh build        # only build + binary checks
 #   bash tests/run.sh startup      # only container startup checks
 #   bash tests/run.sh unit         # only in-container unit tests (session manager etc.)
-#   bash tests/run.sh concurrent   # only concurrent write safety
+#   bash tests/run.sh concurrent      # only concurrent write safety
+#   bash tests/run.sh orchestration   # only task-manager unit tests
 #   bash tests/run.sh cli          # only host-side bin/code tests
 #
 # The script builds the Docker image (if needed), starts a test container,
@@ -144,6 +145,10 @@ if [[ "$FILTER" == "all" || "$FILTER" == "unit" || "$FILTER" == "concurrent" ]];
 
   if [[ "$FILTER" == "all" || "$FILTER" == "concurrent" ]]; then
     _run_inside_test "$REPO_DIR/tests/inside/test-concurrent.sh" || OVERALL_RC=1
+  fi
+
+  if [[ "$FILTER" == "all" || "$FILTER" == "orchestration" ]]; then
+    _run_inside_test "$REPO_DIR/tests/inside/test-task-manager.sh" || OVERALL_RC=1
   fi
 
   _stop_test_container
