@@ -47,7 +47,8 @@ chown -R dev:dev /home/dev/.claude
 chown -R dev:dev /home/dev/.codex
 chown -R dev:dev /home/dev/.npm-global
 chown -R dev:dev /home/dev/.local
-chown dev:dev /home/dev /workspace /data
+chown -R dev:dev /data
+chown dev:dev /home/dev /workspace
 # NOTE: Do NOT chown HOST_HOME recursively — that would touch the user's real home!
 
 # ── 3. Initialise sessions.json ───────────────────────────────────────────────

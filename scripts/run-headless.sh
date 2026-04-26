@@ -72,19 +72,17 @@ CMD=()
 _build_codex_headless_cmd() {
   local disable_sandbox
   local sandbox_mode
-  local approval_policy
   local common_args=()
 
-  # Flags must come before subcommand — codex <flags> [resume <id>] <prompt>
-  CMD=(codex)
+  # Use 'codex exec' for non-interactive headless execution
+  CMD=(codex exec)
 
   disable_sandbox="$(config_bool "$CONFIG_PATH" '.defaults.codex.disable_sandbox' 'true')"
   if [[ "$disable_sandbox" == "true" ]]; then
     CMD+=(--dangerously-bypass-approvals-and-sandbox)
   else
     sandbox_mode="$(config_string "$CONFIG_PATH" '.defaults.codex.sandbox_mode' 'workspace-write')"
-    approval_policy="$(config_string "$CONFIG_PATH" '.defaults.codex.approval_policy' 'on-request')"
-    CMD+=(--sandbox "$sandbox_mode" --ask-for-approval "$approval_policy")
+    CMD+=(--sandbox "$sandbox_mode")
   fi
 
   mapfile -t common_args < <(config_list "$CONFIG_PATH" '.defaults.codex.common_args')
@@ -146,12 +144,21 @@ else
   _build_claude_headless_cmd
 fi
 
+# Codex requires a TTY even in headless mode — wrap with script to fake one.
+_run_cmd() {
+  if [[ "$TOOL" == "codex" ]]; then
+    script -q /dev/null "${CMD[@]}" 2>&1
+  else
+    "${CMD[@]}" 2>&1
+  fi
+}
+
 EXIT_CODE=0
 if [[ -n "$OUTPUT_FILE" ]]; then
-  "${CMD[@]}" 2>&1 | tee "$OUTPUT_FILE" || true
+  _run_cmd | tee "$OUTPUT_FILE" || true
   EXIT_CODE="${PIPESTATUS[0]}"
 else
-  "${CMD[@]}" 2>&1 || EXIT_CODE=$?
+  _run_cmd || EXIT_CODE=$?
 fi
 
 echo "run-headless: exit $EXIT_CODE" >&2
