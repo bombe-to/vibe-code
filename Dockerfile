@@ -19,7 +19,14 @@ RUN apt-get update \
         unzip \
         bash-completion \
         vim-tiny \
+        locales \
     && rm -rf /var/lib/apt/lists/*
+
+RUN sed -i 's/^# *\(de_DE.UTF-8 UTF-8\)/\1/' /etc/locale.gen \
+    && locale-gen de_DE.UTF-8
+
+ENV LANG=de_DE.UTF-8
+ENV LC_ALL=de_DE.UTF-8
 
 # ── Node-based AI tools ───────────────────────────────────────────────────────
 RUN npm install -g @anthropic-ai/claude-code @openai/codex \

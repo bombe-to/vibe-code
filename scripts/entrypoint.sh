@@ -12,6 +12,9 @@ set -euo pipefail
 # shellcheck source=lib.sh
 source /scripts/lib.sh
 
+export LANG="${LANG:-de_DE.UTF-8}"
+export LC_ALL="${LC_ALL:-de_DE.UTF-8}"
+
 # ── 1. Dynamic user remapping ─────────────────────────────────────────────────
 # 'dev' is created at image-build time with a placeholder UID/GID.
 # At runtime we remap it to match whoever started the container on the host,
