@@ -144,7 +144,7 @@ _cmd_ls() {
   fi
   _require_env_file
   _ensure_running
-  "${COMPOSE_CMD[@]}" -f "$REPO_DIR/docker-compose.yml" --env-file "$ENV_FILE" exec -T dev /scripts/session-manager.sh list "$filter"
+  "${COMPOSE_CMD[@]}" -f "$REPO_DIR/docker-compose.yml" --env-file "$ENV_FILE" exec -T -u dev dev /scripts/session-manager.sh list "$filter"
 }
 
 # ── Subcommand: rm ────────────────────────────────────────────────────────────
@@ -156,7 +156,7 @@ _cmd_rm() {
   fi
   _require_env_file
   _ensure_running
-  "${COMPOSE_CMD[@]}" -f "$REPO_DIR/docker-compose.yml" --env-file "$ENV_FILE" exec -T dev /scripts/session-manager.sh delete "$ref"
+  "${COMPOSE_CMD[@]}" -f "$REPO_DIR/docker-compose.yml" --env-file "$ENV_FILE" exec -T -u dev dev /scripts/session-manager.sh delete "$ref"
 }
 
 _cmd_task() {
@@ -180,7 +180,7 @@ _cmd_task() {
         set -- "$1" "/tmp/$tmp_name" "${@:3}"
       fi
       "${COMPOSE_CMD[@]}" -f "$REPO_DIR/docker-compose.yml" --env-file "$ENV_FILE" \
-        exec -T \
+        exec -T -u dev \
         -e TASKS_DIR="$tasks_dir" \
         dev /scripts/task-manager.sh "$sub" "$@"
       ;;
@@ -188,7 +188,7 @@ _cmd_task() {
       _require_env_file
       _ensure_running
       "${COMPOSE_CMD[@]}" -f "$REPO_DIR/docker-compose.yml" --env-file "$ENV_FILE" \
-        exec -it \
+        exec -it -u dev \
         -e TASKS_DIR="$tasks_dir" \
         dev /scripts/task-manager.sh run "$@"
       ;;
@@ -223,7 +223,7 @@ _cmd_run_tool() {
   # Session name is scoped to tool so claude and codex get separate windows.
   local tmux_session="claud-dev-${tool}"
   "${COMPOSE_CMD[@]}" -f "$REPO_DIR/docker-compose.yml" --env-file "$ENV_FILE" exec \
-    -it \
+    -it -u dev \
     -e HOST_CWD="$PWD" \
     -e CODE_WRAPPER_CONFIG_PATH="$CONFIG_PATH" \
     -e CLAUDE_AUTH_MODE_OVERRIDE="$CLAUDE_AUTH_OVERRIDE" \
