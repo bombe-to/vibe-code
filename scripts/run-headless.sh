@@ -147,7 +147,7 @@ fi
 # Codex requires a TTY even in headless mode — wrap with script to fake one.
 _run_cmd() {
   if [[ "$TOOL" == "codex" ]]; then
-    script -q /dev/null "${CMD[@]}" 2>&1
+    script -q /dev/null -c "$(printf '%q ' "${CMD[@]}")" 2>&1
   else
     "${CMD[@]}" 2>&1
   fi
