@@ -1,12 +1,12 @@
-# claud-dev
+# c0d3
 
-`claud-dev` ist ein Docker-basiertes Development-Environment, das Claude Code von Anthropic und Codex von OpenAI in einer gemeinsamen, persistenten Arbeitsumgebung zusammenführt. Das Projekt ist für Entwicklungs-Workflows gedacht, bei denen interaktive Sessions über mehrere Maschinen hinweg erhalten bleiben und Claude als Architekt Aufgaben an headless laufende Codex-Tasks delegieren kann.
+`c0d3` ist ein Docker-basiertes Development-Environment, das Claude Code von Anthropic und Codex von OpenAI in einer gemeinsamen, persistenten Arbeitsumgebung zusammenführt. Das Projekt ist für Entwicklungs-Workflows gedacht, bei denen interaktive Sessions über mehrere Maschinen hinweg erhalten bleiben und Claude als Architekt Aufgaben an headless laufende Codex-Tasks delegieren kann.
 
 Die Umgebung kapselt Tooling, Auth-Konfiguration, Session-Verwaltung und Task-Orchestrierung in einem reproduzierbaren Container. Dadurch bleibt der Arbeitszustand erhalten, auch wenn du den Rechner wechselst oder SSH-Verbindungen abbrechen.
 
 ## 1. Kurze Beschreibung
 
-`claud-dev` stellt einen dauerhaft laufenden Docker-Container bereit, in dem sowohl `claude` als auch `codex` installiert sind. Ein Host-Wrapper namens `code` startet neue Sessions, setzt bestehende Sessions fort und verwaltet delegierte Tasks.
+`c0d3` stellt einen dauerhaft laufenden Docker-Container bereit, in dem sowohl `claude` als auch `codex` installiert sind. Ein Host-Wrapper namens `code` startet neue Sessions, setzt bestehende Sessions fort und verwaltet delegierte Tasks.
 
 Typische Einsatzbereiche:
 
@@ -144,7 +144,7 @@ Das entfernt nur den Eintrag aus `sessions.json`, nicht die eigentlichen Verlauf
 
 ### `config/settings.yml`
 
-Die zentrale Wrapper-Konfiguration liegt in [`config/settings.yml`](/home/morphiny/claud_docker/config/settings.yml).
+Die zentrale Wrapper-Konfiguration liegt in [`config/settings.yml`](config/settings.yml).
 
 Aktuell sind drei Bereiche relevant:
 
@@ -194,7 +194,7 @@ Wichtige Optionen:
 
 ### `.env`
 
-Die Umgebungsvariablen liegen in [`.env.example`](/home/morphiny/claud_docker/.env.example) als Vorlage und lokal in `.env`.
+Die Umgebungsvariablen liegen in [`.env.example`](.env.example) als Vorlage und lokal in `.env`.
 
 Wichtige Variablen:
 
@@ -231,9 +231,9 @@ Die Orchestrierung ist auf das Zusammenspiel von Claude und Codex ausgelegt:
 
 Die technische Grundlage dafür liegt vor allem in:
 
-- [`scripts/task-manager.sh`](/home/morphiny/claud_docker/scripts/task-manager.sh)
-- [`scripts/run-headless.sh`](/home/morphiny/claud_docker/scripts/run-headless.sh)
-- [`docs/orchestration-impl-spec.md`](/home/morphiny/claud_docker/docs/orchestration-impl-spec.md)
+- [`scripts/task-manager.sh`](scripts/task-manager.sh)
+- [`scripts/run-headless.sh`](scripts/run-headless.sh)
+- [`docs/orchestration-impl-spec.md`](docs/orchestration-impl-spec.md)
 
 ### Task anlegen
 
@@ -300,6 +300,12 @@ task_output "auth-impl"
 
 Headless-Ausführung erfolgt über `scripts/run-headless.sh`. Für Codex wird dabei `codex exec` verwendet; wenn eine Session-ID vorhanden ist, kann eine bestehende Codex-Session wiederverwendet werden.
 
+### Session-Reuse und parallele Tasks
+
+Damit Claude und Codex wissen wie sie miteinander arbeiten, liest Claude beim Start automatisch `CLAUDE.md` im Projektroot — dort ist der komplette Orchestrierungs-Workflow dokumentiert.
+
+Codex-Sessions werden pro Workdir automatisch wiederverwendet: `task_create` sucht beim Anlegen eines neuen Tasks nach einer bestehenden Codex-Session für dasselbe Verzeichnis und hängt die `codex_session_id` an den Task. Parallele Tasks die dasselbe Workdir teilen landen so in derselben Codex-Session und müssen den Kontext nicht neu aufbauen. Für echte Parallelität über mehrere Verzeichnisse hinweg kann `--workdir` pro Task unterschiedlich gesetzt werden — jedes Workdir bekommt dann seine eigene Session-Instanz.
+
 ### Empfehlung für gute Task-Spezifikationen
 
 - Nenne konkrete Dateipfade
@@ -352,31 +358,31 @@ Damit lassen sich Sessions, Auth-Daten, installierte User-Pakete und Task-Artefa
 
 Die wichtigsten Dateien und Verzeichnisse im Überblick:
 
-- [`CLAUDE.md`](/home/morphiny/claud_docker/CLAUDE.md)
+- [`CLAUDE.md`](CLAUDE.md)
   Kontextdatei für Claude innerhalb des Containers; beschreibt Session-System, Pfade und Delegations-Workflow
-- [`docker-compose.yml`](/home/morphiny/claud_docker/docker-compose.yml)
+- [`docker-compose.yml`](docker-compose.yml)
   definiert den persistenten `claud-dev`-Container, Volumes, Umgebungsvariablen und Host-Mounts
-- [`Dockerfile`](/home/morphiny/claud_docker/Dockerfile)
+- [`Dockerfile`](Dockerfile)
   baut das Image auf Basis von `node:22-slim` und installiert Claude Code, Codex sowie Hilfstools wie `git`, `jq`, `yq`, `sqlite3`, `tmux` und `python3`
-- [`install.sh`](/home/morphiny/claud_docker/install.sh)
+- [`install.sh`](install.sh)
   Einmal-Setup pro Maschine
-- [`bin/code`](/home/morphiny/claud_docker/bin/code)
+- [`bin/code`](bin/code)
   Host-seitiger Einstiegspunkt für Sessions und Tasks
-- [`config/settings.yml`](/home/morphiny/claud_docker/config/settings.yml)
+- [`config/settings.yml`](config/settings.yml)
   Konfiguration für Claude, Codex und Orchestrierung
-- [`scripts/run-tool.sh`](/home/morphiny/claud_docker/scripts/run-tool.sh)
+- [`scripts/run-tool.sh`](scripts/run-tool.sh)
   startet oder resümiert interaktive Claude- und Codex-Sessions im Container
-- [`scripts/session-manager.sh`](/home/morphiny/claud_docker/scripts/session-manager.sh)
+- [`scripts/session-manager.sh`](scripts/session-manager.sh)
   verwaltet `data/sessions.json` inklusive Suchen, Speichern, Benennen und Löschen
-- [`scripts/task-manager.sh`](/home/morphiny/claud_docker/scripts/task-manager.sh)
+- [`scripts/task-manager.sh`](scripts/task-manager.sh)
   verwaltet delegierte Tasks und deren Status
-- [`scripts/run-headless.sh`](/home/morphiny/claud_docker/scripts/run-headless.sh)
+- [`scripts/run-headless.sh`](scripts/run-headless.sh)
   führt Claude oder Codex nicht-interaktiv anhand einer Spec-Datei aus
-- [`scripts/sync-data.sh`](/home/morphiny/claud_docker/scripts/sync-data.sh)
+- [`scripts/sync-data.sh`](scripts/sync-data.sh)
   synchronisiert das private `data/`-Repository zwischen Maschinen
-- [`docs/orchestration-impl-spec.md`](/home/morphiny/claud_docker/docs/orchestration-impl-spec.md)
+- [`docs/orchestration-impl-spec.md`](docs/orchestration-impl-spec.md)
   Implementierungsspezifikation des Claude→Codex-Orchestrierungssystems
-- [`.env.example`](/home/morphiny/claud_docker/.env.example)
+- [`.env.example`](.env.example)
   Vorlage für lokale Umgebungsvariablen
 
 ## Schnellstart

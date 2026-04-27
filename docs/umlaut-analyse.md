@@ -64,9 +64,9 @@ tmux 3.3a
 Zusaetzlicher Befund:
 
 - Der Host-Wrapper startet Tools explizit in `tmux`:
-  [`bin/code`](/home/morphiny/claud_docker/bin/code:221)
+  [`bin/code`](bin/code:221)
 - Der eigentliche Aufruf ist:
-  [`bin/code`](/home/morphiny/claud_docker/bin/code:231)
+  [`bin/code`](bin/code:231)
 
 Das ist nicht per se ein Problem fuer Umlaute. `tmux` transportiert UTF-8 normalerweise korrekt, wenn Ein- und Ausgabekette auf Host-Seite sauber ist.
 
@@ -98,7 +98,7 @@ Bewertung:
 
 ### `docker-compose.yml`
 
-Datei: [`docker-compose.yml`](/home/morphiny/claud_docker/docker-compose.yml)
+Datei: [`docker-compose.yml`](docker-compose.yml)
 
 Wichtige Punkte:
 
@@ -111,7 +111,7 @@ Das ist fuer interaktive UTF-8-Terminals normal und sinnvoll.
 
 ### Wrapper-Aufruf
 
-Datei: [`bin/code`](/home/morphiny/claud_docker/bin/code:226)
+Datei: [`bin/code`](bin/code:226)
 
 Der Container wird fuer interaktive Nutzung mit `docker compose exec -it` betreten und startet dann:
 
@@ -121,7 +121,7 @@ tmux new-session -A -s "$tmux_session" /scripts/run-tool.sh "$tool" "$session_re
 
 ### Tool-Wrapper im Container
 
-Datei: [`scripts/run-tool.sh`](/home/morphiny/claud_docker/scripts/run-tool.sh)
+Datei: [`scripts/run-tool.sh`](scripts/run-tool.sh)
 
 Der Wrapper selbst macht nichts, was Umlaute aktiv blockiert. Er startet nur `claude` oder `codex` in der laufenden TTY-/tmux-Session.
 
@@ -129,11 +129,11 @@ Der Wrapper selbst macht nichts, was Umlaute aktiv blockiert. Er startet nur `cl
 
 Geprueft wurden insbesondere:
 
-- [`.gitignore`](/home/morphiny/claud_docker/.gitignore)
-- [`data/.gitignore`](/home/morphiny/claud_docker/data/.gitignore)
-- [`Dockerfile`](/home/morphiny/claud_docker/Dockerfile)
-- [`scripts/entrypoint.sh`](/home/morphiny/claud_docker/scripts/entrypoint.sh)
-- [`docker-compose.yml`](/home/morphiny/claud_docker/docker-compose.yml)
+- [`.gitignore`](.gitignore)
+- [`data/.gitignore`](data/.gitignore)
+- [`Dockerfile`](Dockerfile)
+- [`scripts/entrypoint.sh`](scripts/entrypoint.sh)
+- [`docker-compose.yml`](docker-compose.yml)
 
 Befund:
 
@@ -169,7 +169,7 @@ Wichtig:
 
 ### 1. Deutsches Locale im Image erzeugen
 
-Datei: [`Dockerfile`](/home/morphiny/claud_docker/Dockerfile)
+Datei: [`Dockerfile`](Dockerfile)
 
 Ergaenzt:
 
@@ -185,7 +185,7 @@ Hinweis:
 
 ### 2. Locale beim Containerstart explizit setzen
 
-Datei: [`scripts/entrypoint.sh`](/home/morphiny/claud_docker/scripts/entrypoint.sh)
+Datei: [`scripts/entrypoint.sh`](scripts/entrypoint.sh)
 
 Ergaenzt:
 
