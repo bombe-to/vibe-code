@@ -137,6 +137,10 @@ if [[ "$FILTER" == "all" || "$FILTER" == "cli" ]]; then
   _run_host_test "$REPO_DIR/tests/test-code-cli.sh" || OVERALL_RC=1
 fi
 
+if [[ "$FILTER" == "all" || "$FILTER" == "unit" ]]; then
+  _run_host_test "$REPO_DIR/tests/test-session-naming.sh" || OVERALL_RC=1
+fi
+
 # ── Container startup tests ───────────────────────────────────────────────────
 
 if [[ "$FILTER" == "all" || "$FILTER" == "startup" ]]; then

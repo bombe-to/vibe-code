@@ -10,7 +10,7 @@
 #   3. cd to the workdir stored in the session (or use current dir for new sessions)
 #   4. Launch the tool (resuming if we have an internal_id)
 #   5. Capture the session ID the tool used/created
-#   6. On exit: call session_prompt_name, then session_save
+#   6. On exit: call session_save, then apply naming (preset or prompt)
 set -euo pipefail
 
 # shellcheck source=lib.sh
@@ -206,14 +206,19 @@ _capture_session_id() {
   fi
 }
 
-# ── 6. Prompt for name and persist the session ───────────────────────────────
+# ── 6. Persist the session and then apply naming ─────────────────────────────
 _post_session() {
   local name="${PRESET_NAME:-}"
+  SESSION_ID="$(session_save "$SESSION_ID" "$TOOL" "$INTERNAL_ID" "$WORKDIR")"
+
   if [[ -z "$name" ]]; then
     session_prompt_name "$SESSION_ID" "$TOOL"
     name="${SESSION_PROMPT_NAME:-}"
   fi
-  session_save "$SESSION_ID" "$TOOL" "$INTERNAL_ID" "$WORKDIR" "$name" >/dev/null
+
+  if [[ -n "$name" ]]; then
+    session_rename "$SESSION_ID" "$name" >/dev/null
+  fi
 }
 
 _run_tool
