@@ -221,7 +221,11 @@ _post_session() {
   fi
 }
 
+_on_exit() {
+  _capture_session_id
+  _post_session
+}
+trap '_on_exit' EXIT
+
 _run_tool
-_capture_session_id
-_post_session
 exit "$EXIT_CODE"
