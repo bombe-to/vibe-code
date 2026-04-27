@@ -68,12 +68,12 @@ session_list() {
   if [[ -n "$filter" ]]; then
     rows="$(jq -r --arg tool "$filter" \
       '[.sessions[] | select(.tool == $tool)] | sort_by(.last_used_at) | reverse
-       | .[] | [(.name // .id), .tool, (.workdir // ""), (.last_used_at // "")] | @tsv' \
+       | .[] | [((if ((.name // "") | length) > 0 then .name else .id end) // .id), .tool, (.workdir // ""), (.last_used_at // "")] | @tsv' \
       "$SESSIONS_FILE" 2>/dev/null || true)"
   else
     rows="$(jq -r \
       '.sessions | sort_by(.last_used_at) | reverse
-       | .[] | [(.name // .id), .tool, (.workdir // ""), (.last_used_at // "")] | @tsv' \
+       | .[] | [((if ((.name // "") | length) > 0 then .name else .id end) // .id), .tool, (.workdir // ""), (.last_used_at // "")] | @tsv' \
       "$SESSIONS_FILE" 2>/dev/null || true)"
   fi
 
@@ -97,7 +97,8 @@ session_list() {
 }
 
 # ── session_find ──────────────────────────────────────────────────────────────
-# Find a session by name (exact) or ID (prefix match). Read-only, no lock.
+# Find a session by name (exact), ID (prefix match), or internal_id (exact/prefix).
+# Read-only, no lock.
 # Prints one compact JSON object per match to stdout.
 # Exit codes: 0 = exactly one match, 1 = no match, 2 = ambiguous (multiple)
 # Usage: session_find <name_or_id> [tool]
@@ -109,11 +110,25 @@ session_find() {
   local matches
   if [[ -n "$tool" ]]; then
     matches="$(jq -c --arg q "$query" --arg tool "$tool" \
-      '.sessions[] | select(.tool == $tool and (.name == $q or (.id | startswith($q))))' \
+      '.sessions[]
+       | select(
+           .tool == $tool and (
+             .name == $q
+             or (.id | startswith($q))
+             or ((.internal_id // "") == $q)
+             or ((.internal_id // "") | startswith($q))
+           )
+         )' \
       "$SESSIONS_FILE" 2>/dev/null || true)"
   else
     matches="$(jq -c --arg q "$query" \
-      '.sessions[] | select(.name == $q or (.id | startswith($q)))' \
+      '.sessions[]
+       | select(
+           .name == $q
+           or (.id | startswith($q))
+           or ((.internal_id // "") == $q)
+           or ((.internal_id // "") | startswith($q))
+         )' \
       "$SESSIONS_FILE" 2>/dev/null || true)"
   fi
 
@@ -141,9 +156,19 @@ session_save() {
   [[ -z "$id" ]] && id="$(gen_uuid)"
   local now; now="$(now_iso)"
   local exists
+  local duplicate_id=""
 
   {
     flock -x -w 10 9
+    if [[ -n "$internal_id" ]]; then
+      duplicate_id="$(jq -r --arg tool "$tool" --arg iid "$internal_id" \
+        '.sessions[] | select(.tool == $tool and (.internal_id // "") == $iid) | .id' \
+        "$SESSIONS_FILE" | head -1)"
+      if [[ -n "$duplicate_id" ]]; then
+        id="$duplicate_id"
+      fi
+    fi
+
     exists="$(jq -r --arg id "$id" '[.sessions[] | select(.id == $id)] | length' "$SESSIONS_FILE")"
     if [[ "$exists" -gt 0 ]]; then
       if [[ -n "$name" ]]; then
