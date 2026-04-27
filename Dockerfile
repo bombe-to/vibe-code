@@ -20,6 +20,8 @@ RUN apt-get update \
         bash-completion \
         vim-tiny \
         locales \
+        default-jdk-headless \
+        maven \
     && rm -rf /var/lib/apt/lists/*
 
 RUN sed -i 's/^# *\(de_DE.UTF-8 UTF-8\)/\1/' /etc/locale.gen \
@@ -44,7 +46,9 @@ RUN existing_group="$(getent group 1000 | cut -d: -f1)" \
     && if [ -n "$existing_user" ] && [ "$existing_user" != "dev" ]; then usermod -l dev -d /home/dev -m "$existing_user"; elif [ -z "$existing_user" ]; then useradd -m -s /bin/bash -u 1000 -g 1000 dev; fi \
     && mkdir -p /home/dev/.npm-global \
     && chown -R dev:dev /home/dev \
-    && printf 'PATH="/home/dev/.npm-global/bin:%s"\n' "$PATH" >> /etc/environment
+    && printf 'PATH="/home/dev/.npm-global/bin:%s"\n' "$PATH" >> /etc/environment \
+    && echo 'dev ALL=(ALL) NOPASSWD: /usr/bin/apt-get, /usr/bin/apt' >> /etc/sudoers.d/dev-apt \
+    && chmod 440 /etc/sudoers.d/dev-apt
 
 ENV PATH="/home/dev/.npm-global/bin:${PATH}"
 
