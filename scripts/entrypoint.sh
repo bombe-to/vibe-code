@@ -14,6 +14,11 @@ source /scripts/lib.sh
 
 export LANG="${LANG:-de_DE.UTF-8}"
 export LC_ALL="${LC_ALL:-de_DE.UTF-8}"
+DEV_HOME="$(getent passwd dev | cut -d: -f6)"
+DEV_CLAUDE_DIR="${DEV_HOME}/.claude"
+DEV_CODEX_DIR="${DEV_HOME}/.codex"
+DEV_NPM_GLOBAL_DIR="${DEV_HOME}/.npm-global"
+DEV_LOCAL_DIR="${DEV_HOME}/.local"
 
 # ── 1. Dynamic user remapping ─────────────────────────────────────────────────
 # 'dev' is created at image-build time with a placeholder UID/GID.
@@ -45,13 +50,13 @@ fi
 
 # ── 2. Fix ownership of volumes ───────────────────────────────────────────────
 # Docker creates bind-mount target directories as root; chown them to dev.
-mkdir -p /home/dev/.claude /home/dev/.codex /home/dev/.npm-global /home/dev/.local /data
-chown -R dev:dev /home/dev/.claude
-chown -R dev:dev /home/dev/.codex
-chown -R dev:dev /home/dev/.npm-global
-chown -R dev:dev /home/dev/.local
+mkdir -p "$DEV_CLAUDE_DIR" "$DEV_CODEX_DIR" "$DEV_NPM_GLOBAL_DIR" "$DEV_LOCAL_DIR" /data
+chown -R dev:dev "$DEV_CLAUDE_DIR"
+chown -R dev:dev "$DEV_CODEX_DIR"
+chown -R dev:dev "$DEV_NPM_GLOBAL_DIR"
+chown -R dev:dev "$DEV_LOCAL_DIR"
 chown -R dev:dev /data
-chown dev:dev /home/dev /workspace
+chown dev:dev "$DEV_HOME" /workspace
 # NOTE: Do NOT chown HOST_HOME recursively — that would touch the user's real home!
 
 # ── 3. Initialise sessions.json ───────────────────────────────────────────────
@@ -66,14 +71,14 @@ fi
 chown dev:dev /data/sessions.json
 
 # ── 4. npm prefix for dev user ───────────────────────────────────────────────
-gosu dev npm config set prefix /home/dev/.npm-global >/dev/null 2>&1 || true
+gosu dev npm config set prefix "$DEV_NPM_GLOBAL_DIR" >/dev/null 2>&1 || true
 
 # ── 5. Claude Code — disable permission prompts ───────────────────────────────
 # Inside Docker the container IS the isolation boundary. Constant permission
 # prompts are unnecessary friction. We ensure dangerouslySkipPermissions is set
 # every startup because data/claude/ is a bind-mount that persists across
 # machines — a new machine might get an empty directory.
-CLAUDE_SETTINGS="/home/dev/.claude/settings.json"
+CLAUDE_SETTINGS="${DEV_CLAUDE_DIR}/settings.json"
 mkdir -p "$(dirname "$CLAUDE_SETTINGS")"
 
 if [[ ! -f "$CLAUDE_SETTINGS" ]]; then

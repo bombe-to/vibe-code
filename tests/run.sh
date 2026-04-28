@@ -20,6 +20,13 @@ FILTER="${1:-all}"
 IMAGE="claud-dev:latest"
 TEST_CONTAINER="claud-dev-test-unit"
 TEST_DATA="$REPO_DIR/tests/data-unit"
+DEV_HOME="${DEV_HOME:-/home/dev}"
+DEV_CLAUDE_DIR="${DEV_HOME}/.claude"
+DEV_CODEX_DIR="${DEV_HOME}/.codex"
+DEV_NPM_GLOBAL_DIR="${DEV_HOME}/.npm-global"
+DEV_LOCAL_DIR="${DEV_HOME}/.local"
+CONTAINER_TMP_DIR="${CONTAINER_TMP_DIR:-/tmp}"
+TEST_HELPERS_DIR="${TEST_HELPERS_DIR:-$CONTAINER_TMP_DIR/test-helpers}"
 
 if docker compose version >/dev/null 2>&1; then
   COMPOSE_CMD=(docker compose)
@@ -71,17 +78,17 @@ _start_test_container() {
     -e HOST_UID="$(id -u)" \
     -e HOST_GID="$(id -g)" \
     -e HOST_HOME="$HOME" \
-    -v "$TEST_DATA/claude:/home/dev/.claude" \
-    -v "$TEST_DATA/codex:/home/dev/.codex" \
-    -v "$TEST_DATA/npm-global:/home/dev/.npm-global" \
-    -v "$TEST_DATA/pip-user:/home/dev/.local" \
+    -v "$TEST_DATA/claude:$DEV_CLAUDE_DIR" \
+    -v "$TEST_DATA/codex:$DEV_CODEX_DIR" \
+    -v "$TEST_DATA/npm-global:$DEV_NPM_GLOBAL_DIR" \
+    -v "$TEST_DATA/pip-user:$DEV_LOCAL_DIR" \
     -v "$TEST_DATA:/data" \
     "$IMAGE" \
     bash -c "sleep 300" >/dev/null
 
   # Copy helpers into container so inside tests can source them
-  docker exec "$TEST_CONTAINER" mkdir -p /tmp/test-helpers
-  docker cp "$REPO_DIR/tests/helpers.sh" "$TEST_CONTAINER":/tmp/test-helpers/helpers.sh
+  docker exec "$TEST_CONTAINER" mkdir -p "$TEST_HELPERS_DIR"
+  docker cp "$REPO_DIR/tests/helpers.sh" "$TEST_CONTAINER":"$TEST_HELPERS_DIR"/helpers.sh
   sleep 1
 }
 
@@ -96,9 +103,9 @@ _run_inside_test() {
   echo "▶ Running (inside container) $file"
   local script_name
   script_name="$(basename "$file")"
-  docker cp "$file" "$TEST_CONTAINER":/tmp/"$script_name"
+  docker cp "$file" "$TEST_CONTAINER":"$CONTAINER_TMP_DIR"/"$script_name"
   local out
-  out="$(docker exec "$TEST_CONTAINER" bash /tmp/"$script_name" 2>&1)" && RC=0 || RC=$?
+  out="$(docker exec -e TEST_HELPERS_DIR="$TEST_HELPERS_DIR" "$TEST_CONTAINER" bash "$CONTAINER_TMP_DIR"/"$script_name" 2>&1)" && RC=0 || RC=$?
   echo "$out"
   _tally "$out"
   return $RC

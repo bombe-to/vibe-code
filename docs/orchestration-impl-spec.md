@@ -145,7 +145,7 @@ Scan `$TASKS_DIR/*/metadata.json` with glob. For each, read fields with `jq`.
 Apply filters. Print table:
 ```
 NAME             TOOL    STATUS    WORKDIR                  CREATED
-auth-impl        codex   done      /home/dev/my-project     2026-04-22T17:00:00Z
+auth-impl        codex   done      /workspace/my-project    2026-04-22T17:00:00Z
 ```
 
 Use `printf '%-20s %-8s %-10s %-30s %s\n'` for alignment.
@@ -159,7 +159,7 @@ If nothing matches, print `"No tasks found."`.
 Task:     auth-impl
 Tool:     codex
 Status:   done (exit 0)
-Workdir:  /home/dev/my-project
+Workdir:  /workspace/my-project
 Created:  2026-04-22T17:00:00Z
 Started:  2026-04-22T17:01:00Z
 Finished: 2026-04-22T17:08:43Z
@@ -207,8 +207,8 @@ _cmd_task() {
       # For 'create': if $2 looks like a host file path that exists, copy it in first
       if [[ "$sub" == "create" && $# -ge 2 && -f "${2:-}" ]]; then
         local tmp_name; tmp_name="task-spec-$(date +%s).md"
-        docker cp "$2" "claud-dev:/tmp/$tmp_name"
-        set -- "$1" "/tmp/$tmp_name" "${@:3}"
+        docker cp "$2" "claud-dev:$CONTAINER_TMP_DIR/$tmp_name"
+        set -- "$1" "$CONTAINER_TMP_DIR/$tmp_name" "${@:3}"
       fi
       "${COMPOSE_CMD[@]}" -f "$REPO_DIR/docker-compose.yml" --env-file "$ENV_FILE" \
         exec -T \

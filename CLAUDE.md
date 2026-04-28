@@ -20,10 +20,10 @@ When the user exits you, they are asked to name the session. Next time, they can
 
 | Path                       | Purpose |
 |----------------------------|---|
-| `/home/dev/.claude/`       | Claude Code config, auth token, session history |
-| `/home/dev/.codex/`        | Codex CLI config and auth |
-| `/home/dev/.npm-global/`   | npm global packages (persisted via volume) |
-| `/home/dev/.local/`        | pip user packages (persisted via volume) |
+| `$HOME/.claude/`           | Claude Code config, auth token, session history |
+| `$HOME/.codex/`            | Codex CLI config and auth |
+| `$HOME/.npm-global/`       | npm global packages (persisted via volume) |
+| `$HOME/.local/`            | pip user packages (persisted via volume) |
 | `/data/sessions.json`      | Session index (shared with host) |
 | `/data/tasks/`             | Orchestration tasks (specs, outputs, status) |
 | `/scripts/`                | Container management scripts |
@@ -33,7 +33,7 @@ When the user exits you, they are asked to name the session. Next time, they can
 
 ## The user's working directory
 
-The host's current directory is mounted at the same absolute path inside the container. So if the user is working in `/home/alice/my-project` on the host, that same path is available here.
+The host's current directory is mounted at the same absolute path inside the container. So if the user is working in `$HOST_HOME/my-project` on the host, that same path is available here.
 
 ## What the user expects from you
 
@@ -84,7 +84,7 @@ Requirements:
 - POST /auth/login returns signed JWT
 - Middleware validateJwt for protected routes
 - Tests in src/auth.test.ts" \
-  --tool codex --workdir /home/alice/my-project
+  --tool codex --workdir "$HOST_HOME/my-project"
 
 # Run it (blocks until Codex finishes, streams output)
 task_run "auth-impl"
@@ -108,7 +108,7 @@ task_list
 # If Codex output shows errors or tests fail, create a follow-up task:
 task_create "auth-impl-fix" "The previous auth implementation failed:
 <paste relevant error here>
-Fix: <specific thing to fix>" --tool codex --workdir /home/alice/my-project
+Fix: <specific thing to fix>" --tool codex --workdir "$HOST_HOME/my-project"
 task_run "auth-impl-fix"
 ```
 

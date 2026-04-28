@@ -12,6 +12,11 @@ TEST_CONTAINER="claud-dev-test-startup"
 TEST_DATA="$REPO_DIR/tests/data-startup"
 HOST_UID="$(id -u)"
 HOST_GID="$(id -g)"
+DEV_HOME="${DEV_HOME:-/home/dev}"
+DEV_CLAUDE_DIR="${DEV_HOME}/.claude"
+DEV_CODEX_DIR="${DEV_HOME}/.codex"
+DEV_NPM_GLOBAL_DIR="${DEV_HOME}/.npm-global"
+DEV_LOCAL_DIR="${DEV_HOME}/.local"
 
 # ── Setup / teardown ──────────────────────────────────────────────────────────
 
@@ -25,10 +30,10 @@ _start_container() {
     -e HOST_UID="$HOST_UID" \
     -e HOST_GID="$HOST_GID" \
     -e HOST_HOME="$HOME" \
-    -v "$TEST_DATA/claude:/home/dev/.claude" \
-    -v "$TEST_DATA/codex:/home/dev/.codex" \
-    -v "$TEST_DATA/npm-global:/home/dev/.npm-global" \
-    -v "$TEST_DATA/pip-user:/home/dev/.local" \
+    -v "$TEST_DATA/claude:$DEV_CLAUDE_DIR" \
+    -v "$TEST_DATA/codex:$DEV_CODEX_DIR" \
+    -v "$TEST_DATA/npm-global:$DEV_NPM_GLOBAL_DIR" \
+    -v "$TEST_DATA/pip-user:$DEV_LOCAL_DIR" \
     -v "$TEST_DATA:/data" \
     "$IMAGE" \
     bash -c "sleep 60" >/dev/null
@@ -68,7 +73,7 @@ assert_json_eq "sessions.json has version=1" \
 
 section "Container startup: Claude Code settings"
 
-SETTINGS_FILE="/home/dev/.claude/settings.json"
+SETTINGS_FILE="$DEV_CLAUDE_DIR/settings.json"
 assert_ok "settings.json was created" _exec test -f "$SETTINGS_FILE"
 assert_ok "settings.json is valid JSON" _exec jq '.' "$SETTINGS_FILE"
 assert_ok "dangerouslySkipPermissions is true" \
@@ -90,11 +95,11 @@ section "Container startup: existing Claude settings are merged, not overwritten
 
 # Write settings with an extra user key
 docker exec "$TEST_CONTAINER" bash -c \
-  'printf '"'"'{"myCustomKey":true}'"'"' > /home/dev/.claude/settings.json'
+  "printf '{\"myCustomKey\":true}' > \"$DEV_CLAUDE_DIR/settings.json\""
 _stop_container
 _start_container
 
-MERGED="$(_exec cat /home/dev/.claude/settings.json)"
+MERGED="$(_exec cat "$DEV_CLAUDE_DIR/settings.json")"
 assert_contains "custom key preserved after restart" "$MERGED" "myCustomKey"
 assert_contains "dangerouslySkipPermissions added" "$MERGED" "dangerouslySkipPermissions"
 

@@ -7,9 +7,10 @@ set -euo pipefail
 
 source /scripts/lib.sh
 source /scripts/session-manager.sh
-source /tmp/test-helpers/helpers.sh
+source "${TEST_HELPERS_DIR:-/tmp/test-helpers}/helpers.sh"
 
-SESSIONS_FILE="/tmp/test-concurrent-sessions.json"
+TEST_TMP_DIR="${TMPDIR:-/tmp}"
+SESSIONS_FILE="$TEST_TMP_DIR/test-concurrent-sessions.json"
 SESSIONS_LOCK="${SESSIONS_FILE}.lock"
 
 _reset() { rm -f "$SESSIONS_FILE" "$SESSIONS_LOCK"; }
@@ -24,7 +25,7 @@ for i in $(seq 1 "$N"); do
     # Re-source so each subshell has the functions
     source /scripts/lib.sh
     source /scripts/session-manager.sh
-    SESSIONS_FILE="/tmp/test-concurrent-sessions.json"
+    SESSIONS_FILE="$TEST_TMP_DIR/test-concurrent-sessions.json"
     SESSIONS_LOCK="${SESSIONS_FILE}.lock"
     session_save "" "claude" "int-$i" "/wd/$i" "concurrent-$i" >/dev/null
   ) &
@@ -42,13 +43,13 @@ _reset
 for i in $(seq 1 10); do
   (
     source /scripts/lib.sh; source /scripts/session-manager.sh
-    SESSIONS_FILE="/tmp/test-concurrent-sessions.json"
+    SESSIONS_FILE="$TEST_TMP_DIR/test-concurrent-sessions.json"
     SESSIONS_LOCK="${SESSIONS_FILE}.lock"
     session_save "" "claude" "c-$i" "/wd/$i" "cl-$i" >/dev/null
   ) &
   (
     source /scripts/lib.sh; source /scripts/session-manager.sh
-    SESSIONS_FILE="/tmp/test-concurrent-sessions.json"
+    SESSIONS_FILE="$TEST_TMP_DIR/test-concurrent-sessions.json"
     SESSIONS_LOCK="${SESSIONS_FILE}.lock"
     session_save "" "codex" "x-$i" "/wd/$i" "cx-$i" >/dev/null
   ) &
@@ -68,7 +69,7 @@ ID="$(session_save "" "claude" "base" "/wd" "original")"
 for i in $(seq 1 5); do
   (
     source /scripts/lib.sh; source /scripts/session-manager.sh
-    SESSIONS_FILE="/tmp/test-concurrent-sessions.json"
+    SESSIONS_FILE="$TEST_TMP_DIR/test-concurrent-sessions.json"
     SESSIONS_LOCK="${SESSIONS_FILE}.lock"
     session_save "$ID" "claude" "updated-$i" "/wd-$i" "" >/dev/null
   ) &

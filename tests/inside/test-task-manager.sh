@@ -7,10 +7,11 @@
 set -euo pipefail
 
 source /scripts/lib.sh
-source /tmp/test-helpers/helpers.sh
+source "${TEST_HELPERS_DIR:-/tmp/test-helpers}/helpers.sh"
 
 # Isolate task state from production /data/tasks
-export TASKS_DIR="/tmp/test-tasks-$$"
+TEST_TMP_DIR="${TMPDIR:-/tmp}"
+export TASKS_DIR="$TEST_TMP_DIR/test-tasks-$$"
 mkdir -p "$TASKS_DIR"
 source /scripts/task-manager.sh
 
