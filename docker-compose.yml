@@ -35,14 +35,14 @@ services:
       # These directories are the source of truth for sessions and are synced
       # across machines via the private config repo (data/ is gitignored here
       # but tracked separately). Do not mount from ~/.claude or ~/.codex directly.
-      - ./data/claude:/home/dev/.claude
-      - ./data/codex:/home/dev/.codex
+      - ./data/claude:${DEV_HOME:-/home/dev}/.claude
+      - ./data/codex:${DEV_HOME:-/home/dev}/.codex
 
       # ── npm global packages installed inside the container ─────────────────
-      - ./data/npm-global:/home/dev/.npm-global
+      - ./data/npm-global:${DEV_HOME:-/home/dev}/.npm-global
 
       # ── pip user-space packages installed inside the container ─────────────
-      - ./data/pip-user:/home/dev/.local
+      - ./data/pip-user:${DEV_HOME:-/home/dev}/.local
 
       # ── Session index (our JSON metadata, shared with host-side 'code' CLI) ─
       # Mount the whole directory, NOT the file directly. Mounting a single file

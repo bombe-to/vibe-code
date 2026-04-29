@@ -8,6 +8,7 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$REPO_DIR/tests/helpers.sh"
 
 IMAGE="claud-dev:latest"
+DEV_HOME="${DEV_HOME:-/home/dev}"
 
 # ── Build ─────────────────────────────────────────────────────────────────────
 
@@ -49,7 +50,7 @@ done
 section "Static files"
 
 assert_ok "CLAUDE.md exists in image" \
-  docker run --rm "$IMAGE" test -f /home/dev/CLAUDE.md
+  docker run --rm "$IMAGE" test -f "$DEV_HOME/CLAUDE.md"
 
 # ── Node tools version check ──────────────────────────────────────────────────
 

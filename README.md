@@ -292,7 +292,7 @@ source /scripts/task-manager.sh
 
 task_create "auth-impl" "Implementiere JWT-Auth in src/auth.ts" \
   --tool codex \
-  --workdir /home/user/projekt
+  --workdir /workspace/projekt
 
 task_run "auth-impl"
 task_output "auth-impl"

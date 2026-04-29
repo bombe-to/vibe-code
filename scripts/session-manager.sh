@@ -31,6 +31,8 @@ source /scripts/lib.sh
 SESSIONS_FILE="/data/sessions.json"
 SESSIONS_LOCK="${SESSIONS_FILE}.lock"   # flock target for write serialisation
 SESSION_PROMPT_NAME=""                  # written by session_prompt_name, read by caller
+RAW_CLAUDE_DIR="${RAW_CLAUDE_DIR:-/data/claude}"
+RAW_CODEX_DB="${RAW_CODEX_DB:-/data/codex/state_5.sqlite}"
 
 # ── Internal helpers ──────────────────────────────────────────────────────────
 
@@ -51,6 +53,136 @@ _ensure_sessions_file() {
 _atomic_write_json() {
   # Thin alias so callers written before lib.sh gained atomic_write_file still work.
   atomic_write_file "$SESSIONS_FILE"
+}
+
+_session_exists_by_internal_id() {
+  local tool="$1" internal_id="$2"
+  jq -e --arg tool "$tool" --arg iid "$internal_id" \
+    '.sessions[] | select(.tool == $tool and (.internal_id // "") == $iid)' \
+    "$SESSIONS_FILE" >/dev/null 2>&1
+}
+
+_claude_project_file_for_id() {
+  local internal_id="$1"
+  [[ -d "$RAW_CLAUDE_DIR/projects" ]] || return 1
+
+  local file
+  file="$(find "$RAW_CLAUDE_DIR/projects" -type f -name "${internal_id}.jsonl" 2>/dev/null | head -1 || true)"
+  [[ -n "$file" ]] || return 1
+  echo "$file"
+}
+
+_claude_workdir_for_id() {
+  local internal_id="$1"
+  local project_file
+  project_file="$(_claude_project_file_for_id "$internal_id")" || {
+    echo "${HOST_CWD:-$HOME}"
+    return 0
+  }
+
+  local workdir
+  workdir="$(jq -Rr 'fromjson? | .cwd? // empty' "$project_file" 2>/dev/null | head -1)"
+  echo "${workdir:-${HOST_CWD:-$HOME}}"
+}
+
+_scan_unsaved_claude_sessions() {
+  [[ -d "$RAW_CLAUDE_DIR" ]] || return 0
+
+  find "$RAW_CLAUDE_DIR" -type d 2>/dev/null \
+    | while IFS= read -r dir; do
+        local internal_id workdir
+        internal_id="${dir##*/}"
+        [[ "$internal_id" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || continue
+        if ! _session_exists_by_internal_id "claude" "$internal_id"; then
+          workdir="$(_claude_workdir_for_id "$internal_id")"
+          jq -nc --arg id "$internal_id" --arg workdir "$workdir" \
+            '{internal_id: $id, workdir: $workdir}'
+        fi
+      done \
+    | sort -u
+}
+
+_recover_claude_sessions() {
+  local query="$1"
+  [[ -d "$RAW_CLAUDE_DIR" ]] || return 1
+
+  local candidates
+  candidates="$(
+    _scan_unsaved_claude_sessions \
+      | jq -c --arg q "$query" 'select((.internal_id // "") | startswith($q))' 2>/dev/null
+  )"
+  [[ -n "$candidates" ]] || return 1
+  echo "$candidates"
+}
+
+_recover_codex_sessions() {
+  local recovery_cwd="${HOST_CWD:-$PWD}"
+  [[ -f "$RAW_CODEX_DB" ]] || return 1
+  command -v sqlite3 >/dev/null 2>&1 || return 1
+
+  local safe_cwd
+  safe_cwd="$(printf '%s' "$recovery_cwd" | sed "s/'/''/g")"
+
+  sqlite3 -json "$RAW_CODEX_DB" \
+    "SELECT id AS internal_id, cwd AS workdir
+       FROM threads
+      WHERE cwd = '${safe_cwd}'
+      ORDER BY COALESCE(updated_at_ms, updated_at * 1000) DESC" 2>/dev/null \
+    | jq -c '.[]?' 2>/dev/null \
+    | while IFS= read -r raw_json; do
+        [[ -z "$raw_json" ]] && continue
+        local internal_id
+        internal_id="$(json_field "$raw_json" '.internal_id')"
+        if ! _session_exists_by_internal_id "codex" "$internal_id"; then
+          echo "$raw_json"
+        fi
+      done
+}
+
+_import_recovered_session() {
+  local tool="$1" recovered_json="$2"
+  local internal_id workdir session_id
+
+  internal_id="$(json_field "$recovered_json" '.internal_id')"
+  workdir="$(json_field "$recovered_json" '.workdir' "${HOST_CWD:-$HOME}")"
+  session_id="$(session_save "" "$tool" "$internal_id" "$workdir")"
+  jq -c --arg id "$session_id" --arg tool "$tool" \
+    '. + {id: $id, tool: $tool}' <<< "$recovered_json"
+}
+
+_recover_missing_sessions() {
+  local query="$1" tool="${2:-}"
+  local recovered=""
+  local claude_matches="" codex_matches=""
+
+  if [[ -z "$tool" || "$tool" == "claude" ]]; then
+    claude_matches="$(_recover_claude_sessions "$query" || true)"
+    [[ -n "$claude_matches" ]] && recovered+="$claude_matches"$'\n'
+  fi
+
+  if [[ -z "$tool" || "$tool" == "codex" ]]; then
+    codex_matches="$(_recover_codex_sessions || true)"
+    if [[ -n "$codex_matches" ]]; then
+      codex_matches="$(echo "$codex_matches" | head -1)"
+      recovered+="$codex_matches"$'\n'
+    fi
+  fi
+
+  recovered="$(printf '%s' "$recovered" | sed '/^$/d')"
+  [[ -n "$recovered" ]] || return 1
+
+  local count
+  count="$(printf '%s\n' "$recovered" | wc -l)"
+  if [[ "$count" -gt 1 ]]; then
+    printf '%s\n' "$recovered"
+    return 2
+  fi
+
+  if [[ -n "$claude_matches" ]]; then
+    _import_recovered_session "claude" "$recovered"
+  else
+    _import_recovered_session "codex" "$recovered"
+  fi
 }
 
 # ── session_list ──────────────────────────────────────────────────────────────
@@ -77,23 +209,42 @@ session_list() {
       "$SESSIONS_FILE" 2>/dev/null || true)"
   fi
 
-  if [[ -z "$rows" ]]; then
+  if [[ -n "$rows" ]]; then
+    printf "%-24s %-8s %-48s %s\n" "NAME/ID" "TOOL" "WORKDIR" "LAST USED"
+    while IFS=$'\t' read -r name tool workdir last_used; do
+      [[ -z "$name" ]] && continue
+      if [[ "${#workdir}" -gt 48 ]]; then
+        workdir="...${workdir: -45}"
+      fi
+      if [[ "$last_used" == "${today}"* && -t 1 ]]; then
+        printf '\033[32m%-24s %-8s %-48s %s\033[0m\n' "$name" "$tool" "$workdir" "$last_used"
+      else
+        printf "%-24s %-8s %-48s %s\n" "$name" "$tool" "$workdir" "$last_used"
+      fi
+    done <<< "$rows"
+  else
     echo "No ${filter:+$filter }sessions yet."
-    return 0
   fi
 
-  printf "%-24s %-8s %-48s %s\n" "NAME/ID" "TOOL" "WORKDIR" "LAST USED"
-  while IFS=$'\t' read -r name tool workdir last_used; do
-    [[ -z "$name" ]] && continue
-    if [[ "${#workdir}" -gt 48 ]]; then
-      workdir="...${workdir: -45}"
+  if [[ -z "$filter" || "$filter" == "claude" ]]; then
+    local unsaved
+    unsaved="$(_scan_unsaved_claude_sessions)"
+    if [[ -n "$unsaved" ]]; then
+      echo ""
+      echo "Claude-Sessions aus Rohdaten:"
+      printf "%-24s %-8s %-48s %s\n" "NAME/ID" "TOOL" "WORKDIR" "STATUS"
+      while IFS= read -r raw_json; do
+        [[ -z "$raw_json" ]] && continue
+        local internal_id workdir
+        internal_id="$(json_field "$raw_json" '.internal_id')"
+        workdir="$(json_field "$raw_json" '.workdir')"
+        if [[ "${#workdir}" -gt 48 ]]; then
+          workdir="...${workdir: -45}"
+        fi
+        printf "%-24s %-8s %-48s %s\n" "$internal_id" "claude" "$workdir" "(nicht gespeichert)"
+      done <<< "$unsaved"
     fi
-    if [[ "$last_used" == "${today}"* && -t 1 ]]; then
-      printf '\033[32m%-24s %-8s %-48s %s\033[0m\n' "$name" "$tool" "$workdir" "$last_used"
-    else
-      printf "%-24s %-8s %-48s %s\n" "$name" "$tool" "$workdir" "$last_used"
-    fi
-  done <<< "$rows"
+  fi
 }
 
 # ── session_find ──────────────────────────────────────────────────────────────
@@ -132,7 +283,10 @@ session_find() {
       "$SESSIONS_FILE" 2>/dev/null || true)"
   fi
 
-  [[ -z "$matches" ]] && return 1
+  if [[ -z "$matches" ]]; then
+    _recover_missing_sessions "$query" "$tool"
+    return $?
+  fi
 
   local count
   count="$(echo "$matches" | wc -l)"
@@ -175,18 +329,18 @@ session_save() {
         jq --arg id "$id" --arg tool "$tool" --arg iid "$internal_id" \
            --arg wd "$workdir" --arg now "$now" --arg name "$name" \
            '(.sessions[] | select(.id == $id)) |= . + {tool: $tool, internal_id: $iid, workdir: $wd, last_used_at: $now, name: $name}' \
-           "$SESSIONS_FILE" | atomic_write_file "$SESSIONS_FILE"
+           "$SESSIONS_FILE" | _atomic_write_json
       else
         jq --arg id "$id" --arg tool "$tool" --arg iid "$internal_id" \
            --arg wd "$workdir" --arg now "$now" \
            '(.sessions[] | select(.id == $id)) |= . + {tool: $tool, internal_id: $iid, workdir: $wd, last_used_at: $now}' \
-           "$SESSIONS_FILE" | atomic_write_file "$SESSIONS_FILE"
+           "$SESSIONS_FILE" | _atomic_write_json
       fi
     else
       jq --arg id "$id" --arg tool "$tool" --arg iid "$internal_id" \
          --arg wd "$workdir" --arg now "$now" --arg name "$name" \
          '.sessions += [{id: $id, name: $name, tool: $tool, internal_id: $iid, workdir: $wd, created_at: $now, last_used_at: $now}]' \
-         "$SESSIONS_FILE" | atomic_write_file "$SESSIONS_FILE"
+         "$SESSIONS_FILE" | _atomic_write_json
     fi
   } 9>"$SESSIONS_LOCK"
 
@@ -220,7 +374,7 @@ session_rename() {
       if [[ "$collision" -eq 0 ]]; then
         jq --arg id "$id" --arg name "$new_name" \
           '(.sessions[] | select(.id == $id)) |= . + {name: $name}' \
-          "$SESSIONS_FILE" | atomic_write_file "$SESSIONS_FILE"
+          "$SESSIONS_FILE" | _atomic_write_json
       fi
     fi
   } 9>"$SESSIONS_LOCK"
@@ -266,7 +420,7 @@ session_delete() {
     flock -x -w 10 9
     jq --arg id "$resolved_id" \
       '.sessions |= map(select(.id != $id))' \
-      "$SESSIONS_FILE" | atomic_write_file "$SESSIONS_FILE"
+      "$SESSIONS_FILE" | _atomic_write_json
   } 9>"$SESSIONS_LOCK"
 }
 

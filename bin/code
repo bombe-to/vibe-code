@@ -162,6 +162,7 @@ _cmd_rm() {
 _cmd_task() {
   local sub="${1:-}"
   local tasks_dir="/data/tasks"
+  local container_tmp_dir="${CONTAINER_TMP_DIR:-/tmp}"
   shift || true
 
   _require_config_file
@@ -176,8 +177,8 @@ _cmd_task() {
       if [[ "$sub" == "create" && $# -ge 2 && -f "${2:-}" ]]; then
         local tmp_name
         tmp_name="task-spec-$(date +%s).md"
-        docker cp "$2" "claud-dev:/tmp/$tmp_name"
-        set -- "$1" "/tmp/$tmp_name" "${@:3}"
+        docker cp "$2" "claud-dev:$container_tmp_dir/$tmp_name"
+        set -- "$1" "$container_tmp_dir/$tmp_name" "${@:3}"
       fi
       "${COMPOSE_CMD[@]}" -f "$REPO_DIR/docker-compose.yml" --env-file "$ENV_FILE" \
         exec -T -u dev \

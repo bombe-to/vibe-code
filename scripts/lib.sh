@@ -77,11 +77,13 @@ atomic_write_file() {
 
   target_dir="$(dirname "$target")"
   mkdir -p "$target_dir"
-  tmp="$(mktemp "${target}.tmp.XXXXXX")"
+  tmp="$(mktemp "${target}.XXXXXX")"
+  trap 'rm -f "$tmp"' RETURN
   cat > "$tmp"
   chmod 600 "$tmp"
   chown dev:dev "$tmp" 2>/dev/null || true
   mv "$tmp" "$target"
+  trap - RETURN
 }
 
 # ── Timestamps ────────────────────────────────────────────────────────────────
